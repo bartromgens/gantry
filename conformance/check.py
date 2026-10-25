@@ -213,6 +213,8 @@ def check_prod_compose(project: Project) -> list[Failure]:
         return [Failure("P1", f"services must be only 'web', found {sorted(services)}")]
     web = services["web"] or {}
     failures = []
+    if not config.get("name"):
+        failures.append(Failure("P1", "docker-compose.prod.yml must set the project name"))
     image = str(web.get("image", ""))
     if not (image.startswith("ghcr.io/") and image.endswith(":${GIT_SHA}")):
         failures.append(Failure("P1", f"web image must be ghcr.io/...:${{GIT_SHA}}, got '{image}'"))

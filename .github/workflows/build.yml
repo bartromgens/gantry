@@ -1,0 +1,90 @@
+name: build
+
+# Reusable: build the project's image tagged with the commit SHA, push it to GHCR,
+# and create a Sentry release with the frontend source maps. The image itself
+# contains no source maps (the Dockerfile deletes them).
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label for all jobs
+        type: string
+        default: ubuntu-latest
+      sentry_org:
+        description: Sentry organization slug
+        type: string
+        default: bartromgens
+    secrets:
+      SENTRY_AUTH_TOKEN:
+        required: true
+    outputs:
+      image:
+        description: The pushed image, tagged with the commit SHA
+        value: ${{ jobs.build.outputs.image }}
+
+permissions: {}
+
+env:
+  SENTRY_CLI: "@sentry/cli@3.8.2"
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read versions and image name
+        id: meta
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          {
+            echo "python=$(cat .python-version)"
+            echo "node=$(cat frontend/.nvmrc)"
+            echo "image=ghcr.io/${REPOSITORY,,}:${GITHUB_SHA}"
+            echo "sentry_project=$(sed -n 's/^sentry_project: *//p' .gantry.yml)"
+          } >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.image }}
+          build-args: |
+            PYTHON_VERSION=${{ steps.meta.outputs.python }}
+            NODE_VERSION=${{ steps.meta.outputs.node }}
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Export the frontend build with source maps
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: frontend-dist
+          outputs: type=local,dest=frontend-dist
+          build-args: |
+            NODE_VERSION=${{ steps.meta.outputs.node }}
+          cache-from: type=gha
+      - name: Create the Sentry release and upload source maps
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ inputs.sentry_org }}
+          SENTRY_PROJECT: ${{ steps.meta.outputs.sentry_project }}
+        run: |
+          npx -y "$SENTRY_CLI" releases new "$GITHUB_SHA"
+          npx -y "$SENTRY_CLI" sourcemaps upload --release "$GITHUB_SHA" --url-prefix '~/' frontend-dist
+          npx -y "$SENTRY_CLI" releases finalize "$GITHUB_SHA"

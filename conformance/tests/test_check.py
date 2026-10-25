@@ -112,6 +112,7 @@ def test_dockerfile_needs_git_sha(project: Path, gantry_root: Path) -> None:
         ("external: true", "external: false"),
         ("    networks:\n      gantry:\n        aliases: [canary]\n", ""),
         ("services:\n", "services:\n  db:\n    image: postgres:18\n"),
+        ("name: canary\n", ""),
     ],
 )
 def test_prod_compose(project: Path, gantry_root: Path, old: str, new: str) -> None:

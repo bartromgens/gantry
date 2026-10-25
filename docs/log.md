@@ -45,3 +45,8 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Public keys are committed** in `server/keys/`: the admin key (Bart's `bart@bart-ultrabook`, taken from the old `server-setup.sh`) and the `gantry-deploy` key.
 - **Project Caddyfiles live in `/srv/caddy/sites/`**, not `/srv/<project>/`, so the Caddy container never mounts the projects' `.env` files.
 - **Shared services are deployed separately** with `server/deploy-shared.sh` as the deploy user. The Postgres superuser password is generated on the server and never leaves it. `server/postgres/create-db.sh` creates a project's role and database and pipes the `DATABASE_URL` straight into `gh secret set`.
+- **Workflows read project settings from the project's files**: the deploy takes the project name from the `name` in `docker-compose.prod.yml` (now contract item P1) and the domain and Sentry project from `.gantry.yml`, so callers pass only the host.
+- **Source maps go to Sentry by release name** (`--url-prefix '~/'`), not debug IDs: injecting debug IDs would change the JavaScript after it is already in the image.
+- **The deploy creates or updates the smoke account** after migrating, from the `SMOKE_USER` secret, so no manual step is needed on a new server.
+- **The VPS host key is pinned** through the `DEPLOY_KNOWN_HOSTS` repository variable instead of trusting it on first use in every run.
+- **No composite actions yet** (`actions/setup-python`, `actions/setup-node` in the brief's layout): `setup-uv` and `setup-node` are one step each, so a wrapper adds nothing for now.
