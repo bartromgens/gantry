@@ -195,7 +195,6 @@ The contract is the interface between a project and gantry's central workflows. 
 **What `spec.md` must cover**
 
 - Generate with official CLIs (`django-admin startproject`, `ng new`, `npm init playwright`), then adapt to the contract.
-- Base it on [django-drf-angular.plan.md](django-drf-angular.plan.md), Bart's preferred project setup.
 - Backend conventions: configuration from environment variables, with a gitignored `settings_local.py` override for local development only, DRF with drf-spectacular, whitenoise for static files, gunicorn in the container, a non-root container user.
 - Frontend conventions: standalone components only, signals for state, built-in control flow (`@if`, `@for`), `inject()` over constructor injection, typed reactive forms, `ng generate` for new files, API client generated from the OpenAPI schema.
 - Sentry setup in both apps with release set to `GIT_SHA` and `traces_sample_rate` around 0.1.
@@ -417,11 +416,11 @@ Work through these in order; each phase ends with a PR and a short note in `docs
 Claude Code must ask for these when it reaches the phase that needs them, and never guess them.
 
 - [x] GitHub account: `bartromgens`. `gantry` and `gantry-canary` are both private for now; `bartromgens/gantry` already exists (phase 1)
-- [ ] Confirm the account has GitHub Pro: branch protection and rulesets on private repos need it, and the merge gate depends on them (phase 1)
 - [ ] Test VPS provider and address, and the SSH key to use (phase 3)
 - [ ] Sandbox domain with wildcard DNS (phase 3)
 - [ ] Sentry organization and the canary project slug (phase 3)
 - [ ] Off-box storage for backups: provider, bucket, credentials as secrets (phase 4)
 - [ ] Notification channel for failed deploys and telemetry issues: GitHub notifications only, email, or a push service such as ntfy (phase 4)
+- [ ] Confirm the account has GitHub Pro: branch protection and rulesets on private repos need it, and the merge gate depends on them (phase 5)
 - [ ] Anthropic API key stored as a GitHub secret, the per-run budget, installing the Claude GitHub App, and approval to create the merge-gate App (phase 5)
 - [ ] Production VPS and domain for the first real project (phase 8)
