@@ -36,8 +36,8 @@ if [[ -z "${container}" ]]; then
     echo "No running Postgres container found for project '${project}'." >&2
     exit 1
 fi
-user="$(docker exec "${container}" printenv POSTGRES_USER)"
-live_db="$(docker exec "${container}" printenv POSTGRES_DB)"
+user="$(docker exec "${container}" printenv POSTGRES_USER </dev/null)"
+live_db="$(docker exec "${container}" printenv POSTGRES_DB </dev/null)"
 database="${database:-${live_db}_restore}"
 
 if [[ -z "${file}" ]]; then
@@ -53,7 +53,8 @@ if [[ "${database}" == "${live_db}" && "${overwrite_live}" -ne 1 ]]; then
     exit 1
 fi
 
-psql() { docker exec -i "${container}" psql -v ON_ERROR_STOP=1 -U "${user}" -d postgres "$@"; }
+# No -i: psql -c needs no stdin, and docker would swallow the rest of a piped script.
+psql() { docker exec "${container}" psql -v ON_ERROR_STOP=1 -U "${user}" -d postgres "$@" </dev/null; }
 
 echo "Restoring $(basename "${file}") into '${database}' (container ${container})"
 if [[ "${database}" != "${live_db}" ]]; then
@@ -65,5 +66,5 @@ else
 fi
 
 tables="$(docker exec "${container}" psql -U "${user}" -d "${database}" -tAc \
-    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")"
+    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'" </dev/null)"
 echo "Done: '${database}' has ${tables} tables in the public schema."
