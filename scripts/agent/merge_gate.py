@@ -11,6 +11,8 @@ Runs when a commit status changes. For the open PR whose head is <sha> it checks
   - its author is allowed;
   - every check run on <sha> passed, including the required CI checks;
   - the latest `ai-review` status is success and was set by the merge-gate App;
+  - nobody's latest review requests changes (a person's "Request changes" blocks the
+    merge until they approve, dismiss it or the PR is closed);
   - the policy check: no changes to protected paths (those park the PR as
     needs-attention, so Bart decides).
 Then it squash-merges with --match-head-commit, so a push after the checks cannot
@@ -42,11 +44,29 @@ def protected_paths(files: list[str]) -> list[str]:
     return [f for f in files if any(fnmatch.fnmatch(f, pattern) for pattern in PROTECTED)]
 
 
+def reviewers_requesting_changes(reviews: list[dict[str, Any]]) -> list[str]:
+    """Reviewers whose latest decisive review is "changes requested".
+
+    As on GitHub, a later approval or dismissal replaces an earlier request, while a plain
+    comment or a pending (unsubmitted) review does not.
+    """
+    latest: dict[str, tuple[str, str]] = {}
+    for review in reviews:
+        if review["state"] not in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            continue
+        when = review.get("submitted_at") or ""
+        login = review["user"]["login"]
+        if login not in latest or when >= latest[login][0]:
+            latest[login] = (when, review["state"])
+    return sorted(login for login, (_, state) in latest.items() if state == "CHANGES_REQUESTED")
+
+
 def blockers(
     pr: dict[str, Any],
     sha: str,
     check_runs: list[dict[str, Any]],
     statuses: list[dict[str, Any]],
+    reviews: list[dict[str, Any]],
     app_login: str,
     allowed_authors: list[str],
     required_checks: list[str],
@@ -78,6 +98,8 @@ def blockers(
     for required in required_checks:
         if not any(r["name"].endswith(required) and r["conclusion"] == "success" for r in runs):
             reasons.append(f"required check {required} has not passed")
+
+    reasons += [f"{login} has requested changes" for login in reviewers_requesting_changes(reviews)]
 
     review = [s for s in statuses if s["context"] == STATUS_CONTEXT]
     latest = max(review, key=lambda s: s["updated_at"], default=None)  # ISO 8601 sorts as text
@@ -142,11 +164,13 @@ def main(argv: list[str] | None = None) -> int:
 
     check_runs = gh_pages(f"repos/{repo}/commits/{sha}/check-runs", "check_runs")
     statuses = gh_pages(f"repos/{repo}/commits/{sha}/statuses")
+    reviews = gh_pages(f"repos/{repo}/pulls/{number}/reviews")
     reasons = blockers(
         pr,
         sha,
         check_runs,
         statuses,
+        reviews,
         args.app_login,
         args.allowed_authors.split(","),
         [c for c in args.required_checks.split(",") if c],
