@@ -141,7 +141,7 @@ The contract is the interface between a project and gantry's central workflows. 
 
 - `backend/` for Django, `frontend/` for Angular, `e2e/` for Playwright, `Makefile` at the root.
 - `.python-version` at the root and `frontend/.nvmrc`; central workflows read versions from these files.
-- `Dockerfile` for the backend image and `frontend/Dockerfile` for the frontend image (or one combined image; decide in phase 1 and record it).
+- `Dockerfile` at the root that builds one combined image: Django serves the Angular build. Splitting into separate images later is a change instruction.
 - `docker-compose.yml` that runs the full production-like stack (app, Postgres, migrations) for e2e tests and local development.
 - `docker-compose.prod.yml` for production: the app service only, on the shared `gantry` network, configured from `.env`.
 - `Caddyfile` with the project's site block for the shared Caddy.
@@ -425,7 +425,3 @@ Claude Code must ask for these when it reaches the phase that needs them, and ne
 - [ ] Notification channel for failed deploys and telemetry issues: GitHub notifications only, email, or a push service such as ntfy (phase 4)
 - [ ] Anthropic API key stored as a GitHub secret, the per-run budget, installing the Claude GitHub App, and approval to create the merge-gate App (phase 5)
 - [ ] Production VPS and domain for the first real project (phase 8)
-
-**Decisions to confirm during the build**
-
-- One combined image or separate backend and frontend images (phase 1). The project plan proposes one combined image.

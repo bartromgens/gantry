@@ -293,7 +293,7 @@ smoke:
 
 ## 6. Containers and deploy
 
-One combined image: the Angular build is served by Django through whitenoise, so each project runs as one container. This answers the brief's phase 1 decision; record it in gantry's `docs/log.md`.
+One combined image: the Angular build is served by Django through whitenoise, so each project runs as one container. One image keeps things simple; split it later if a project needs that.
 
 ### 6.1 `Dockerfile`
 
