@@ -36,3 +36,4 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Placeholder domain** `canary.sandbox.invalid` in the canary's `Caddyfile` and `.gantry.yml` until the sandbox domain is known (phase 3).
 - **Node 22** for the canary, the version installed locally; it satisfies Angular 22. Node 24 is the newer LTS; switch with a change instruction later if wanted.
 - **`make e2e` failed on Bart's machine**: a local Postgres already holds port 5432. The Compose `db` service now publishes `127.0.0.1:55432` (overridable with `DB_PORT`; 5433 was taken by a second local cluster too), and `web` binds to `127.0.0.1` only.
+- **`make e2e` passes** against the full Compose stack on Bart's machine. The image runs as the non-root `app` user, contains no source maps, and has `GIT_SHA` set. Phase 2 exit criteria met.
