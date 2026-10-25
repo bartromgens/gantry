@@ -16,7 +16,10 @@ on:
 permissions: {}
 
 concurrency:
-  group: agent-${{ github.event.issue.number || inputs.pr }}
+  # One run per issue or PR, so labelling again restarts the agent. Labels other than
+  # `agent` get a group of their own: they only start a run that does nothing, and in
+  # the shared group such a run would cancel the real agent run labelled a moment earlier.
+  group: agent-${{ github.event.issue.number || inputs.pr }}-${{ (github.event.label.name == 'agent' || github.event_name == 'workflow_dispatch') && 'run' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
