@@ -157,7 +157,7 @@ Tests need Postgres: `docker compose up -d db` locally, a Postgres service in CI
 Tool settings in `backend/pyproject.toml` that the generated code needs:
 
 - Ruff: ignore `RUF012` (Django `Meta` and DRF class attributes are lists by convention), and `SIM105` in `config/settings.py` (keeps the `settings_local` import readable). Exclude `api/migrations`.
-- mypy: exclude `api/migrations/`; `follow_imports = "skip"` for `factory` (factory_boy has no type hints), and `disallow_subclassing_any = false`, `warn_return_any = false` for `tests.*`. Create objects in tests with `Factory.create()`, which mypy sees as `Any`, not `Factory()`.
+- mypy: exclude `api/migrations/`; ignore the missing import of `config.settings_local` (`ignore_missing_imports` in an override for that module): the file is optional and gitignored, so it is absent on a clean checkout and in CI, and `make check` fails there without the override; `follow_imports = "skip"` for `factory` (factory_boy has no type hints), and `disallow_subclassing_any = false`, `warn_return_any = false` for `tests.*`. Create objects in tests with `Factory.create()`, which mypy sees as `Any`, not `Factory()`.
 - pytest: `filterwarnings = ["ignore:No directory at:UserWarning"]` (whitenoise warns that `staticfiles/` is missing when collectstatic has not run).
 
 ## 3. Frontend: Angular + Angular Material
@@ -247,7 +247,7 @@ npm --prefix e2e install -D typescript
 - **Strictness**: set `compilerOptions.strict` and `angularCompilerOptions.strictTemplates` to `true` explicitly in `frontend/tsconfig.json`. Angular 22 with TypeScript 6 makes them the default and no longer writes them, but the contract (Q2) requires them in the file.
 - **Unit tests**: the Angular CLI default runner (Vitest), with `npm install -D @vitest/coverage-v8` for coverage as lcov. In `angular.json`, set the test options `coverageInclude: ["src/app/**/*.ts"]` (so untested files count) and `coverageExclude` for `src/app/api/**` and spec files. API calls resolve after the test flushes them, so wait with `setTimeout` before `fixture.whenStable()`.
 
-The Makefile implements the contract's targets. Run frontend and e2e tools from inside their directory: `npm --prefix … exec` keeps the current directory, so `prettier .` would check the whole repository.
+The Makefile implements the contract's targets. Run `make check` and `make test` on a clean clone, without `settings_local.py`, before calling a project done: that is the only way to see what CI sees. Run frontend and e2e tools from inside their directory: `npm --prefix … exec` keeps the current directory, so `prettier .` would check the whole repository.
 
 ```make
 # Targets from gantry's contract (contract.md, item M1).

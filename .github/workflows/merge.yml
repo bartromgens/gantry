@@ -1,0 +1,96 @@
+name: merge
+
+# Reusable: the merge gate. Plain code, no model (scripts/agent/merge_gate.py). The
+# caller triggers on `status` events; this runs only when the merge-gate App sets
+# `ai-review` to success, then squash-merges the PR through the App if every other
+# condition holds too. PRs that touch protected paths are labelled needs-attention.
+#
+# Without branch protection (not available on the current GitHub plan) nothing stops
+# another identity from merging; deploy.yml refuses to deploy pushes to main by anyone
+# other than Bart and the merge-gate App.
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label for all jobs
+        type: string
+        default: ubuntu-latest
+      merge_gate_client_id:
+        description: Client ID of the merge-gate GitHub App
+        type: string
+        required: true
+      merge_gate_app:
+        description: Slug of the merge-gate GitHub App
+        type: string
+        default: gantry-merge-gate
+      allowed_authors:
+        description: PR authors the gate may merge
+        type: string
+        default: claude[bot],bartromgens
+      required_checks:
+        description: Check names (suffixes) that must have passed
+        type: string
+        default: check-test,e2e
+      notify:
+        description: GitHub user assigned when a PR is parked as needs-attention
+        type: string
+        default: bartromgens
+    secrets:
+      MERGE_GATE_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  merge:
+    if: >-
+      github.event.context == 'ai-review' &&
+      github.event.state == 'success' &&
+      github.event.sender.login == format('{0}[bot]', inputs.merge_gate_app)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    permissions:
+      id-token: write # to read this workflow's own gantry commit from the OIDC claims
+    steps:
+      - name: Find this workflow's gantry commit
+        id: self
+        run: |
+          # A reusable workflow cannot see its own commit in any context; the OIDC token's
+          # job_workflow_ref and job_workflow_sha claims name it. The token is not printed.
+          token="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=gantry-self" | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])')"
+          python3 - "$token" >>"$GITHUB_OUTPUT" <<'PY'
+          import base64, json, sys
+          payload = sys.argv[1].split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          print("repository=" + claims["job_workflow_ref"].split("/.github/")[0])
+          print("sha=" + claims["job_workflow_sha"])
+          PY
+      - name: Get a merge-gate App token
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ inputs.merge_gate_client_id }}
+          private-key: ${{ secrets.MERGE_GATE_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }},gantry
+      - name: Checkout gantry's scripts at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          path: .gantry
+          persist-credentials: false
+      - name: Run the merge gate
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ github.event.sha }}
+          APP_LOGIN: ${{ inputs.merge_gate_app }}[bot]
+          AUTHORS: ${{ inputs.allowed_authors }}
+          CHECKS: ${{ inputs.required_checks }}
+          NOTIFY: ${{ inputs.notify }}
+        run: |
+          python3 .gantry/scripts/agent/merge_gate.py --repo "$GITHUB_REPOSITORY" --sha "$SHA" \
+            --app-login "$APP_LOGIN" --allowed-authors "$AUTHORS" --required-checks "$CHECKS" --notify "$NOTIFY"

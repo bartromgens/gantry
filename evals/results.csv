@@ -1,0 +1,2 @@
+ticket,date,reached_production,minutes_label_to_production,api_cost_usd,turns,review_rounds,human_interventions,defects_after_merge,gantry_sha
+01-note-count,2026-10-25,yes,25,0.20,23,1,5,1,971be45
