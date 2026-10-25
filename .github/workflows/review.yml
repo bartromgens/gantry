@@ -7,6 +7,9 @@ name: review
 #   publish  plain code with the merge-gate App token: validates the verdict, posts the
 #            findings, sets the `ai-review` status, and dispatches the author agent for
 #            another round or parks the PR (scripts/agent/review_verdict.py).
+# A Renovate PR is not reviewed by a model; a third job, `renovate`, classifies it in
+# plain code (scripts/agent/renovate_risk.py) and sets `renovate-low-risk` for the
+# merge gate when it is a low-risk update.
 # The base branch is checked out at the workspace root (so AGENTS.md and the review
 # configuration come from main) and the PR head in ./pr, as the action's security
 # guidance recommends for workflow_run.
@@ -42,6 +45,10 @@ on:
         description: Spend limit per review in USD; applies to API-key billing only, empty for none
         type: string
         default: ""
+      renovate_login:
+        description: Renovate's PR author; its PRs are classified by code instead of reviewed
+        type: string
+        default: renovate[bot]
       notify:
         description: GitHub user assigned when a PR is parked as needs-attention
         type: string
@@ -75,6 +82,7 @@ jobs:
       pr: ${{ steps.context.outputs.pr }}
       sha: ${{ steps.context.outputs.sha }}
       reviewed: ${{ steps.context.outputs.reviewed }}
+      renovate: ${{ steps.context.outputs.renovate }}
       verdict: ${{ steps.claude.outputs.structured_output }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -96,11 +104,18 @@ jobs:
         id: context
         env:
           ALLOWED: ${{ inputs.allowed_authors }}
+          RENOVATE: ${{ inputs.renovate_login }}
         run: |
           echo "pr=$PR" >>"$GITHUB_OUTPUT"
           echo "sha=$SHA" >>"$GITHUB_OUTPUT"
           # The REST API names Apps as login[bot], the same form the merge gate checks.
           author="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .user.login)"
+          if [[ "$author" == "$RENOVATE" ]]; then
+            echo "PR #$PR is by Renovate: classified by code, not reviewed by a model."
+            echo "reviewed=false" >>"$GITHUB_OUTPUT"
+            echo "renovate=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ ",$ALLOWED," != *",$author,"* ]]; then
             echo "PR #$PR by '$author' is not reviewed: the merge gate does not merge PRs by this author."
             echo "reviewed=false" >>"$GITHUB_OUTPUT"
@@ -232,3 +247,49 @@ jobs:
           rounds="$(sed -n 's/^review_rounds: *//p' project/.gantry.yml)"
           python3 .gantry/scripts/agent/review_verdict.py verdict.json --repo "$GITHUB_REPOSITORY" \
             --pr "$PR" --sha "$SHA" --max-rounds "${rounds:-3}" --notify "$NOTIFY" --run-url "$RUN_URL"
+
+  renovate:
+    needs: review
+    if: always() && needs.review.outputs.renovate == 'true'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    permissions:
+      id-token: write # to read this workflow's own gantry commit from the OIDC claims
+    steps:
+      - name: Find this workflow's gantry commit
+        id: self
+        run: |
+          # A reusable workflow cannot see its own commit in any context; the OIDC token's
+          # job_workflow_ref and job_workflow_sha claims name it. The token is not printed.
+          token="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=gantry-self" | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])')"
+          python3 - "$token" >>"$GITHUB_OUTPUT" <<'PY'
+          import base64, json, sys
+          payload = sys.argv[1].split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          print("repository=" + claims["job_workflow_ref"].split("/.github/")[0])
+          print("sha=" + claims["job_workflow_sha"])
+          PY
+      - name: Get a merge-gate App token
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ inputs.merge_gate_client_id }}
+          private-key: ${{ secrets.MERGE_GATE_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }},gantry
+      - name: Checkout gantry's scripts at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          path: .gantry
+          persist-credentials: false
+      - name: Classify the update
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ needs.review.outputs.pr }}
+          SHA: ${{ needs.review.outputs.sha }}
+        run: |
+          python3 .gantry/scripts/agent/renovate_risk.py --repo "$GITHUB_REPOSITORY" --pr "$PR" --sha "$SHA"

@@ -2,7 +2,7 @@ name: merge
 
 # Reusable: the merge gate. Plain code, no model (scripts/agent/merge_gate.py). The
 # caller triggers on `status` events; this runs only when the merge-gate App sets
-# `ai-review` to success, then squash-merges the PR through the App if every other
+# `ai-review` (or, for a low-risk Renovate PR, `renovate-low-risk`) to success, then squash-merges the PR through the App if every other
 # condition holds too. PRs that touch protected paths are labelled needs-attention.
 #
 # Without branch protection (not available on the current GitHub plan) nothing stops
@@ -32,6 +32,10 @@ on:
         description: Check names (suffixes) that must have passed
         type: string
         default: check-test,e2e
+      renovate_login:
+        description: Renovate's PR author; its low-risk updates merge without the AI review
+        type: string
+        default: renovate[bot]
       notify:
         description: GitHub user assigned when a PR is parked as needs-attention
         type: string
@@ -45,7 +49,7 @@ permissions: {}
 jobs:
   merge:
     if: >-
-      github.event.context == 'ai-review' &&
+      (github.event.context == 'ai-review' || github.event.context == 'renovate-low-risk') &&
       github.event.state == 'success' &&
       github.event.sender.login == format('{0}[bot]', inputs.merge_gate_app)
     runs-on: ${{ inputs.runner }}
@@ -91,6 +95,8 @@ jobs:
           AUTHORS: ${{ inputs.allowed_authors }}
           CHECKS: ${{ inputs.required_checks }}
           NOTIFY: ${{ inputs.notify }}
+          RENOVATE: ${{ inputs.renovate_login }}
         run: |
           python3 .gantry/scripts/agent/merge_gate.py --repo "$GITHUB_REPOSITORY" --sha "$SHA" \
-            --app-login "$APP_LOGIN" --allowed-authors "$AUTHORS" --required-checks "$CHECKS" --notify "$NOTIFY"
+            --app-login "$APP_LOGIN" --allowed-authors "$AUTHORS" --required-checks "$CHECKS" --notify "$NOTIFY" \
+            --renovate-login "$RENOVATE"

@@ -3,7 +3,7 @@
 Usage:
   python merge_gate.py --repo <owner/repo> --sha <sha> --app-login <app>[bot]
       [--allowed-authors claude[bot],bartromgens] [--required-checks check-test,e2e]
-      [--notify bartromgens] [--dry-run]
+      [--notify bartromgens] [--renovate-login renovate[bot]] [--dry-run]
 
 Runs when a commit status changes. For the open PR whose head is <sha> it checks:
   - the PR comes from a branch in this repo (never a fork), targets the default
@@ -15,6 +15,10 @@ Runs when a commit status changes. For the open PR whose head is <sha> it checks
     merge until they approve, dismiss it or the PR is closed);
   - the policy check: no changes to protected paths (those park the PR as
     needs-attention, so Bart decides).
+A Renovate PR (--renovate-login) takes a separate path instead of the AI review: it
+merges when Renovate labelled it low risk (patch, minor, digest or lockfile updates, no
+major), it changes only dependency manifests and lockfiles, and the `renovate-low-risk`
+status was set by the App (renovate_risk.py, which runs after CI).
 Then it squash-merges with --match-head-commit, so a push after the checks cannot
 slip in.
 """
@@ -27,6 +31,23 @@ import sys
 from typing import Any
 
 from review_verdict import NEEDS_ATTENTION, STATUS_CONTEXT
+
+RENOVATE_CONTEXT = "renovate-low-risk"
+# Set by renovate.json on Renovate PRs: low-risk update types, and anything that needs a
+# person (a major update, or a 0.x minor, which may break). A grouped PR can carry both.
+LOW_RISK_LABEL = "update-low-risk"
+RISKY_LABEL = "update-risky"
+# The only files a Renovate PR may change to merge without a person.
+RENOVATE_FILES = (
+    "uv.lock",
+    "pyproject.toml",
+    "requirements*.txt",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    ".pre-commit-config.yaml",
+)
 
 # Changes here can alter the pipeline that checks everything else, so Bart decides.
 PROTECTED = (
@@ -42,6 +63,20 @@ PASSING = {"success", "neutral", "skipped"}
 
 def protected_paths(files: list[str]) -> list[str]:
     return [f for f in files if any(fnmatch.fnmatch(f, pattern) for pattern in PROTECTED)]
+
+
+def renovate_risks(pr: dict[str, Any], files: list[str]) -> list[str]:
+    """Reasons a Renovate PR needs a person; empty means it is low risk."""
+    labels = {label["name"] for label in pr.get("labels", [])}
+    reasons = []
+    if LOW_RISK_LABEL not in labels:
+        reasons.append(f"Renovate did not label it {LOW_RISK_LABEL}")
+    if RISKY_LABEL in labels:
+        reasons.append(f"it is labelled {RISKY_LABEL} (a major or 0.x update)")
+    other = [f for f in files if not any(fnmatch.fnmatch(f, p) for p in RENOVATE_FILES)]
+    if other:
+        reasons.append(f"it changes files beyond dependency manifests: {', '.join(other)}")
+    return reasons
 
 
 def reviewers_requesting_changes(reviews: list[dict[str, Any]]) -> list[str]:
@@ -70,8 +105,11 @@ def blockers(
     app_login: str,
     allowed_authors: list[str],
     required_checks: list[str],
+    files: list[str] | None = None,
+    renovate_login: str = "",
 ) -> list[str]:
     """Every reason not to merge now; empty means the PR may be merged."""
+    renovate = bool(renovate_login) and pr["user"]["login"] == renovate_login
     reasons = []
     if pr["state"] != "open" or pr.get("draft"):
         reasons.append("the PR is not open, or is a draft")
@@ -84,8 +122,10 @@ def blockers(
         reasons.append("the PR comes from a fork")
     if pr["base"]["ref"] != pr["base"]["repo"]["default_branch"]:
         reasons.append("the PR does not target the default branch")
-    if pr["user"]["login"] not in allowed_authors:
+    if pr["user"]["login"] not in allowed_authors and not renovate:
         reasons.append(f"author {pr['user']['login']} is not allowed")
+    if renovate:
+        reasons += [f"Renovate PR: {r}" for r in renovate_risks(pr, files or [])]
     if any(label["name"] == NEEDS_ATTENTION for label in pr.get("labels", [])):
         reasons.append(f"the PR is labelled {NEEDS_ATTENTION}")
 
@@ -101,16 +141,17 @@ def blockers(
 
     reasons += [f"{login} has requested changes" for login in reviewers_requesting_changes(reviews)]
 
-    review = [s for s in statuses if s["context"] == STATUS_CONTEXT]
+    context = RENOVATE_CONTEXT if renovate else STATUS_CONTEXT
+    review = [s for s in statuses if s["context"] == context]
     latest = max(review, key=lambda s: s["updated_at"], default=None)  # ISO 8601 sorts as text
     if latest is None:
-        reasons.append("no ai-review status yet")
+        reasons.append(f"no {context} status yet")
     elif latest["creator"]["login"] != app_login:
         reasons.append(
-            f"the ai-review status was set by {latest['creator']['login']}, not {app_login}"
+            f"the {context} status was set by {latest['creator']['login']}, not {app_login}"
         )
     elif latest["state"] != "success":
-        reasons.append(f"ai-review is {latest['state']}")
+        reasons.append(f"{context} is {latest['state']}")
     return reasons
 
 
@@ -137,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allowed-authors", default="claude[bot],bartromgens")
     parser.add_argument("--required-checks", default="check-test,e2e")
     parser.add_argument("--notify", default="bartromgens")
+    parser.add_argument("--renovate-login", default="renovate[bot]")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     repo, sha = args.repo, args.sha
@@ -174,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
         args.app_login,
         args.allowed_authors.split(","),
         [c for c in args.required_checks.split(",") if c],
+        files,
+        args.renovate_login,
     )
     if reasons:
         print(f"Not merging PR #{number} yet:")

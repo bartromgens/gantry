@@ -183,3 +183,80 @@ def test_one_reviewers_approval_does_not_clear_anothers_request() -> None:
         review(APP, "APPROVED", "2026-10-25T13:00:00Z"),
     ]
     assert reasons(reviews=reviews) == ["bartromgens has requested changes"]
+
+
+RENOVATE = "renovate[bot]"
+RENOVATE_STATUSES: list[dict[str, Any]] = [
+    {
+        "context": "renovate-low-risk",
+        "state": "success",
+        "creator": {"login": APP},
+        "updated_at": "2026-10-25T11:00:00Z",
+    }
+]
+
+
+def label(*names: str) -> list[dict[str, str]]:
+    return [{"name": n} for n in names]
+
+
+def renovate_reasons(
+    labels: list[str] | None = None,
+    files: list[str] | None = None,
+    statuses: list[dict[str, Any]] = RENOVATE_STATUSES,
+) -> list[str]:
+    pr = changed(user={"login": RENOVATE}, labels=label(*(labels or ["update-low-risk"])))
+    return blockers(
+        pr,
+        SHA,
+        RUNS,
+        statuses,
+        [],
+        APP,
+        ["claude[bot]", "bartromgens"],
+        ["check-test", "e2e"],
+        files or ["uv.lock", "pyproject.toml"],
+        RENOVATE,
+    )
+
+
+def test_a_low_risk_renovate_pr_merges_without_the_ai_review() -> None:
+    assert renovate_reasons() == []
+
+
+def test_renovate_is_not_allowed_without_the_renovate_path() -> None:
+    assert any("not allowed" in r for r in reasons(changed(user={"login": RENOVATE})))
+
+
+@pytest.mark.parametrize(
+    ("labels", "expected"),
+    [
+        ([], "did not label"),
+        (["update-low-risk", "update-risky"], "update-risky"),
+        (["update-risky"], "did not label"),
+    ],
+)
+def test_renovate_labels(labels: list[str], expected: str) -> None:
+    result = renovate_reasons(labels=labels or ["other"])
+    assert any(expected in r for r in result)
+
+
+def test_renovate_may_only_change_dependency_files() -> None:
+    result = renovate_reasons(files=["uv.lock", "app/views.py"])
+    assert any("app/views.py" in r for r in result)
+
+
+def test_renovate_needs_its_own_status_from_the_app() -> None:
+    assert any("no renovate-low-risk status" in r for r in renovate_reasons(statuses=[]))
+    assert any("no renovate-low-risk status" in r for r in renovate_reasons(statuses=STATUSES))
+    forged = [{**RENOVATE_STATUSES[0], "creator": {"login": "someone"}}]
+    assert any("not gantry-merge-gate[bot]" in r for r in renovate_reasons(statuses=forged))
+
+
+def test_renovate_still_needs_green_checks() -> None:
+    pr = changed(user={"login": RENOVATE}, labels=label("update-low-risk"))
+    failing = [{"name": "ci / e2e", "status": "completed", "conclusion": "failure"}, *RUNS[:1]]
+    result = blockers(
+        pr, SHA, failing, RENOVATE_STATUSES, [], APP, [], ["e2e"], ["uv.lock"], RENOVATE
+    )
+    assert any("e2e" in r for r in result)
