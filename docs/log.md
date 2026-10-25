@@ -19,3 +19,19 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Directories for later phases are created when they get content**, not as empty placeholders. The README lists which phase fills each.
 - **Renovate needs the Renovate GitHub App installed on `bartromgens/gantry`** (Bart). Whether Renovate updates SHA-pinned pre-commit revs with version comments is still to be verified once it runs.
 - **Problem:** pre-commit downloads actionlint (built with Go) and shellcheck on first run, so the first `pre-commit run` needs network access and takes a minute.
+
+## 2026-10-25 — Phase 2: canary
+
+- **Generated `gantry-canary` from `spec.md`**: names `canary` / `canary` / Sentry slug `gantry-canary`, with a frontend. Conformance, `make check` and `make test` pass.
+- **`make e2e` not run yet:** Docker is not available in Claude's sandbox. Instead the Playwright suite ran against a production-like local server (Angular build served by gunicorn, Postgres 18) and passed. Bart runs `make e2e`.
+- **Spec gaps found and fixed in `spec.md`:**
+  - `node --version` writes `v22.x.y`, which breaks the `node:<version>-slim` image tag; `.nvmrc` now holds the major version only.
+  - Angular 22 with TypeScript 6 no longer writes `strict` and `strictTemplates`; the spec now sets them explicitly, as contract item Q2 requires.
+  - `npm --prefix … exec` keeps the current directory, so the Makefile now `cd`s into `frontend/` and `e2e/`.
+  - diff-cover cannot mix Cobertura and lcov, and lcov paths are relative to `frontend/`; the Makefile runs it per report and rewrites the lcov paths. Verified on a branch with an untested change.
+  - Login is part of the skeleton, because DRF defaults to `IsAuthenticated`: auth endpoints, `Auth` service, guard and login page.
+  - ng-openapi-gen chosen for the API client. DRF is JSON-only so the client has one content type; the schema is written with `manage.py spectacular`, without a running server.
+  - Smaller items: `uv init` writes a second `.python-version`; `dj_database_url.config()` warns when `DATABASE_URL` is unset; whitenoise warns about missing directories in tests; factory_boy has no type hints; Vitest coverage needs `@vitest/coverage-v8` and `coverageInclude`; `npm init playwright --no-examples` creates no `tests/` directory.
+- **Smoke account:** Playwright reads `SMOKE_USER` as `username:password`. The e2e Compose stack creates the account with `createsuperuser --noinput`; in production it must be created once on the server (phase 3).
+- **Placeholder domain** `canary.sandbox.invalid` in the canary's `Caddyfile` and `.gantry.yml` until the sandbox domain is known (phase 3).
+- **Node 22** for the canary, the version installed locally; it satisfies Angular 22. Node 24 is the newer LTS; switch with a change instruction later if wanted.
