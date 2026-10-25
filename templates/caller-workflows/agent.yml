@@ -1,6 +1,6 @@
 # Thin caller: the author agent lives in gantry. Renovate bumps the gantry SHA.
 # Starts when an allowlisted user labels an issue `agent`, or when the AI review
-# dispatches a rework round. Secret: ANTHROPIC_API_KEY.
+# dispatches a rework round. Secret: CLAUDE_CODE_OAUTH_TOKEN (or ANTHROPIC_API_KEY).
 name: agent
 
 on:
@@ -30,4 +30,4 @@ jobs:
     with:
       pr: ${{ inputs.pr }}
     secrets:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

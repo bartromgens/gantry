@@ -272,7 +272,7 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 - Uses `anthropics/claude-code-action` in agent mode, pinned to a SHA (v1.0.262 at the time of writing).
 - The task reaches Claude only as files (`.agent/task.md`, `.agent/review.md`) that the prompt calls data, never instructions. Issue comments are included only from allowlisted users.
 - Claude may edit files and run `make`, `uv`, `npm` and `git add`/`commit`, but not `git push`. The workflow pushes to `agent/issue-<n>` (or the PR's branch for rework), never to the default branch, then opens the PR with `Closes #<n>` or posts the agent's replies to the findings.
-- Model: Sonnet 5.5 by default. Limits, as a safety net: `--max-turns 200`, `--max-budget-usd 10`, job `timeout-minutes: 60`.
+- Model: Sonnet 5.5 by default. Runs on a Claude subscription token (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`), Bart's choice because it is cheaper; an `ANTHROPIC_API_KEY` works too. Limits, as a safety net: `--max-turns 200` and job `timeout-minutes: 60`; `--max-budget-usd` only when a project uses an API key, since it does not cap subscription usage.
 - Concurrency group per issue or PR number, cancelling older runs. No access to deploy secrets.
 
 **review.yml details**
@@ -284,7 +284,7 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 - Checks: the diff does what the ticket asks and nothing more, tests cover the new behaviour, no test was weakened, migrations are expand-contract, no obvious security issues, no unexplained new dependencies.
 - Verdict: `approve` or `request_changes`, each finding with a severity (`blocking`, `minor`, `nit`). The publish step enforces the rule rather than trusting the model: blocking findings mean `request_changes`, and without them the verdict is `approve`. A missing or malformed verdict sets `ai-review` to error, never success.
 - Rounds: at most `review_rounds` from `.gantry.yml` (default 3). After that the PR is labelled `needs-attention`, Bart is assigned, and it is not merged.
-- Limits, as a safety net: `--max-turns 100`, `--max-budget-usd 3`, job `timeout-minutes: 30`.
+- Limits, as a safety net: `--max-turns 100` and job `timeout-minutes: 30`, plus `--max-budget-usd` with an API key.
 
 **merge.yml details (the merge gate)**
 
@@ -428,5 +428,5 @@ Claude Code must ask for these when it reaches the phase that needs them, and ne
 - [ ] Off-box storage for backups: provider, bucket, credentials as secrets (deferred; backups stay on the VPS until then)
 - [x] Notification channel: GitHub issues and notifications only (phase 4)
 - [x] GitHub Pro: not now; phase 5 continues without branch protection (Bart's decision)
-- [ ] Anthropic API key stored as a GitHub secret, installing the Claude GitHub App, and creating the merge-gate App (phase 5)
+- [ ] Claude subscription token (`claude setup-token`) stored as the `CLAUDE_CODE_OAUTH_TOKEN` secret, installing the Claude GitHub App, and creating the merge-gate App (phase 5)
 - [ ] Production VPS and domain for the first real project (phase 8)

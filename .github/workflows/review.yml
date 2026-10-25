@@ -39,16 +39,20 @@ on:
         type: string
         default: "100"
       max_budget_usd:
-        description: Spend limit per review in USD, a safety net
+        description: Spend limit per review in USD; applies to API-key billing only, empty for none
         type: string
-        default: "3"
+        default: ""
       notify:
         description: GitHub user assigned when a PR is parked as needs-attention
         type: string
         default: bartromgens
     secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: Claude subscription token from `claude setup-token` (used when set)
+        required: false
       ANTHROPIC_API_KEY:
-        required: true
+        description: Anthropic API key, the pay-per-use alternative to the subscription token
+        required: false
       MERGE_GATE_PRIVATE_KEY:
         required: true
 
@@ -158,6 +162,7 @@ jobs:
         id: claude
         uses: anthropics/claude-code-action@925afb53776cf1a2b738c6bdbed37b4d4000ef13 # v1.0.262
         with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }} # read-only: the reviewer cannot write
           allowed_bots: claude[bot],${{ inputs.merge_gate_app }}[bot]
@@ -165,7 +170,7 @@ jobs:
           claude_args: |
             --model ${{ inputs.model }}
             --max-turns ${{ inputs.max_turns }}
-            --max-budget-usd ${{ inputs.max_budget_usd }}
+            ${{ inputs.max_budget_usd && format('--max-budget-usd {0}', inputs.max_budget_usd) || '' }}
             --allowedTools "Read,Glob,Grep,Bash(git -C pr diff:*),Bash(git -C pr log:*),Bash(git -C pr show:*)"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["blocking","minor","nit"]},"title":{"type":"string"},"detail":{"type":"string"},"file":{"type":"string"},"line":{"type":"integer"}},"required":["severity","title","detail"]}}},"required":["verdict","summary","findings"]}'
 
