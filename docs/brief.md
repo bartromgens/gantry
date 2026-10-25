@@ -419,7 +419,7 @@ Claude Code must ask for these when it reaches the phase that needs them, and ne
 - [x] GitHub account: `bartromgens`. `gantry` and `gantry-canary` are both private for now; `bartromgens/gantry` already exists (phase 1)
 - [x] Test VPS: Leaseweb, `62.212.79.172`, Ubuntu 24.04; deploy key `gantry-deploy` in `server/keys/deploy.pub` (phase 3)
 - [x] Sandbox domain: `*.sandbox.romgens.com`, pointing at the test VPS (phase 3)
-- [ ] Sentry organization and the canary project slug (phase 3)
+- [x] Sentry organization `bartromgens`, canary project `gantry-canary` (phase 3)
 - [ ] Off-box storage for backups: provider, bucket, credentials as secrets (phase 4)
 - [ ] Notification channel for failed deploys and telemetry issues: GitHub notifications only, email, or a push service such as ntfy (phase 4)
 - [ ] Confirm the account has GitHub Pro: branch protection and rulesets on private repos need it, and the merge gate depends on them (phase 5)
