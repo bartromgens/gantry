@@ -186,6 +186,7 @@ The contract is the interface between a project and gantry's central workflows. 
 
 - `review_rounds: 3` (maximum review-and-fix rounds before a PR is parked).
 - `diff_coverage: 80` (minimum coverage of changed lines, in percent).
+- `frontend: true` (`false` for a backend-only project; conformance then skips the frontend items).
 - `sentry_project`, `domain`, and `smoke_user` (the name of the secret holding test credentials, never the credentials).
 
 ## Project spec
