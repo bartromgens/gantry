@@ -37,3 +37,11 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Node 22** for the canary, the version installed locally; it satisfies Angular 22. Node 24 is the newer LTS; switch with a change instruction later if wanted.
 - **`make e2e` failed on Bart's machine**: a local Postgres already holds port 5432. The Compose `db` service now publishes `127.0.0.1:55432` (overridable with `DB_PORT`; 5433 was taken by a second local cluster too), and `web` binds to `127.0.0.1` only.
 - **`make e2e` passes** against the full Compose stack on Bart's machine. The image runs as the non-root `app` user, contains no source maps, and has `GIT_SHA` set. Phase 2 exit criteria met.
+
+## 2026-10-25 — Phase 3: pipeline
+
+- **Test VPS** is a Leaseweb VPS at `62.212.79.172` (Ubuntu 24.04, 4 cores, 6 GB). The sandbox domain is `*.sandbox.romgens.com`.
+- **Provisioning is a re-runnable script** (`server/provision.sh`, run as root through `server/provision-remote.sh`), not cloud-init, because the VPS already exists. It turns off root and password login only after the admin user has a sudo password, so a run cannot lock Bart out.
+- **Public keys are committed** in `server/keys/`: the admin key (Bart's `bart@bart-ultrabook`, taken from the old `server-setup.sh`) and the `gantry-deploy` key.
+- **Project Caddyfiles live in `/srv/caddy/sites/`**, not `/srv/<project>/`, so the Caddy container never mounts the projects' `.env` files.
+- **Shared services are deployed separately** with `server/deploy-shared.sh` as the deploy user. The Postgres superuser password is generated on the server and never leaves it. `server/postgres/create-db.sh` creates a project's role and database and pipes the `DATABASE_URL` straight into `gh secret set`.

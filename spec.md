@@ -431,7 +431,7 @@ networks:
     external: true
 ```
 
-deploy.yml copies this file and the `Caddyfile` to `/srv/<project-name>/` on the VPS, and writes `.env` there from GitHub secrets: `GIT_SHA`, `DATABASE_URL`, `DJANGO_SECRET_KEY`, `ALLOWED_HOSTS`, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_PROJECT`. Then it runs:
+deploy.yml copies this file to `/srv/<project-name>/` and the `Caddyfile` to `/srv/caddy/sites/<project-name>.Caddyfile` on the VPS, and writes `.env` there from GitHub secrets: `GIT_SHA`, `DATABASE_URL`, `DJANGO_SECRET_KEY`, `ALLOWED_HOSTS`, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_PROJECT`. Then it runs:
 
 ```bash
 docker compose -f docker-compose.prod.yml pull
@@ -450,7 +450,7 @@ If migrations fail, the script stops and the old container keeps serving.
 }
 ```
 
-The shared Caddy imports `/srv/*/Caddyfile`, gets the certificate, redirects HTTP to HTTPS and sets `X-Forwarded-Proto`.
+The shared Caddy imports `/srv/caddy/sites/*.Caddyfile` (it never sees the projects' `.env` files), gets the certificate, redirects HTTP to HTTPS and sets `X-Forwarded-Proto`.
 
 ## 7. Gantry files
 

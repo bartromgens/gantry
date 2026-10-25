@@ -258,7 +258,7 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 
 **deploy.yml details**
 
-1. Copy `docker-compose.prod.yml` and the `Caddyfile` to `/srv/<project>/` on the VPS, and write `.env` there from GitHub secrets, including `GIT_SHA`.
+1. Copy `docker-compose.prod.yml` to `/srv/<project>/` and the `Caddyfile` to `/srv/caddy/sites/<project>.Caddyfile` on the VPS, and write `.env` there from GitHub secrets, including `GIT_SHA`.
 2. Pull the image and run `migrate` in a one-off container. If migrations fail, stop: the old container keeps serving.
 3. `docker compose up -d` to switch to the new image, then reload Caddy.
 4. **Verify:** poll `https://<domain>/healthz` for up to 120 seconds until `version` equals the new SHA, then run `make smoke BASE_URL=<production URL>`.
@@ -353,7 +353,7 @@ Without a human reviewer, verify is the last check before a problem reaches user
 The VPS is provisioned entirely from `server/`, so it can be rebuilt from scratch; rebuilding the test VPS is part of phase 3.
 
 - **Provisioning:** cloud-init or an Ansible playbook installs Docker, creates the deploy user, applies the server baseline from the Security section, and installs the Docker Compose plugin.
-- **Proxy:** one Caddy container, run with Docker Compose from `server/caddy/`, imports `/srv/*/Caddyfile`, terminates TLS with Let's Encrypt and routes by hostname to project containers on the `gantry` network. Wildcard DNS for the sandbox domain points at the test VPS.
+- **Proxy:** one Caddy container, run with Docker Compose from `server/caddy/`, imports `/srv/caddy/sites/*.Caddyfile`, terminates TLS with Let's Encrypt and routes by hostname to project containers on the `gantry` network. Wildcard DNS for the sandbox domain points at the test VPS.
 - **Postgres:** one shared instance, run with Docker Compose from `server/postgres/`, on the shared `gantry` Docker network that project containers join. A script in `server/postgres/` creates a database and role per project with a generated password and stores the resulting `DATABASE_URL` as a secret in the project repo with `gh secret set`.
 - **Migrations:** run in a one-off container before the new version starts (see deploy.yml), never in the container's startup command.
 - **Backups:** a nightly `pg_dump` per database to off-box object storage, with 14 days of retention. `server/backup/restore.sh` restores one database; test it in phase 4.
@@ -417,8 +417,8 @@ Work through these in order; each phase ends with a PR and a short note in `docs
 Claude Code must ask for these when it reaches the phase that needs them, and never guess them.
 
 - [x] GitHub account: `bartromgens`. `gantry` and `gantry-canary` are both private for now; `bartromgens/gantry` already exists (phase 1)
-- [ ] Test VPS provider and address, and the SSH key to use (phase 3)
-- [ ] Sandbox domain with wildcard DNS (phase 3)
+- [x] Test VPS: Leaseweb, `62.212.79.172`, Ubuntu 24.04; deploy key `gantry-deploy` in `server/keys/deploy.pub` (phase 3)
+- [x] Sandbox domain: `*.sandbox.romgens.com`, pointing at the test VPS (phase 3)
 - [ ] Sentry organization and the canary project slug (phase 3)
 - [ ] Off-box storage for backups: provider, bucket, credentials as secrets (phase 4)
 - [ ] Notification channel for failed deploys and telemetry issues: GitHub notifications only, email, or a push service such as ntfy (phase 4)

@@ -1,0 +1,27 @@
+# The shared Caddy: TLS with Let's Encrypt and routing by hostname for every project.
+# Each project's deploy copies its Caddyfile to /srv/caddy/sites/<project>.Caddyfile.
+name: caddy
+
+services:
+  caddy:
+    image: caddy:2
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./main.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/etc/caddy/sites:ro
+      - data:/data
+      - config:/config
+    networks: [gantry]
+
+volumes:
+  data:
+  config:
+
+networks:
+  gantry:
+    external: true
