@@ -108,8 +108,10 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
+          set -o pipefail
           printf '%s' "$GHCR_TOKEN" | ssh "$REMOTE" docker login ghcr.io -u "$ACTOR" --password-stdin
-          ssh "$REMOTE" bash -s -- "$PROJECT" <<'REMOTE_SCRIPT'
+          output="$(mktemp)"
+          ssh "$REMOTE" bash -s -- "$PROJECT" <<'REMOTE_SCRIPT' | tee "$output"
           set -euo pipefail
           trap 'docker logout ghcr.io >/dev/null' EXIT
           cd "/srv/$1"
@@ -117,7 +119,8 @@ jobs:
           $compose pull
           # Migrations run before the new version starts (Compose starts db first, through
           # depends_on); if they fail, the old version keeps serving.
-          $compose run --rm -T web python manage.py migrate --noinput
+          # </dev/null: this script is bash's stdin, and docker would swallow the rest of it.
+          $compose run --rm -T web python manage.py migrate --noinput </dev/null
           # The smoke tests log in with this account (SMOKE_USER is username:password).
           $compose run --rm -T web python manage.py shell <<'PYTHON'
           import os
@@ -127,9 +130,12 @@ jobs:
           user.set_password(password)
           user.save()
           PYTHON
-          $compose up -d --wait
-          docker exec caddy caddy reload --config /etc/caddy/Caddyfile
+          $compose up -d --wait </dev/null
+          docker exec caddy caddy reload --config /etc/caddy/Caddyfile </dev/null
+          echo "deploy script finished"
           REMOTE_SCRIPT
+          # A script that stops early still exits 0, so require its last line.
+          grep -qx "deploy script finished" "$output"
 
       - name: "Verify: /healthz reports the new version"
         run: |
