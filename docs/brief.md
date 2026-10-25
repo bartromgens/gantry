@@ -355,7 +355,7 @@ The VPS is provisioned entirely from `server/`, so it can be rebuilt from scratc
 - **Proxy:** one Caddy container, run with Docker Compose from `server/caddy/`, imports `/srv/caddy/sites/*.Caddyfile`, terminates TLS with Let's Encrypt and routes by hostname to project containers on the `gantry` network. Wildcard DNS for the sandbox domain points at the test VPS.
 - **Postgres:** one container per project, defined in the project's `docker-compose.prod.yml` with a named volume, on the project's own network only. Its password is the project's `POSTGRES_PASSWORD` secret; the deploy builds `DATABASE_URL` from it.
 - **Migrations:** run in a one-off container before the new version starts (see deploy.yml), never in the container's startup command.
-- **Backups:** a nightly `pg_dump` of every container labelled `gantry.backup: postgres` to off-box object storage, with 14 days of retention. `server/backup/restore.sh` restores one database; test it in phase 4.
+- **Backups:** a nightly `pg_dump` of every container labelled `gantry.backup: postgres`, with 14 days of retention. For now the dumps stay on the VPS in `/srv/backups/<project>/` (Bart's decision); this protects against bad migrations and accidental deletes, not against losing the VPS. `BACKUP_HOOK` in `server/backup/backup.sh` is where an off-box copy plugs in later. `server/backup/restore.sh` restores a dump into a scratch database, or over the live one with `--overwrite-live`; test it in phase 4.
 - **Logs:** Docker's log rotation enabled so logs cannot fill the disk.
 
 ## Testing gantry itself
@@ -419,8 +419,8 @@ Claude Code must ask for these when it reaches the phase that needs them, and ne
 - [x] Test VPS: Leaseweb, `62.212.79.172`, Ubuntu 24.04; deploy key `gantry-deploy` in `server/keys/deploy.pub` (phase 3)
 - [x] Sandbox domain: `*.sandbox.romgens.com`, pointing at the test VPS (phase 3)
 - [x] Sentry organization `bartromgens`, canary project `gantry-canary` (phase 3)
-- [ ] Off-box storage for backups: provider, bucket, credentials as secrets (phase 4)
-- [ ] Notification channel for failed deploys and telemetry issues: GitHub notifications only, email, or a push service such as ntfy (phase 4)
+- [ ] Off-box storage for backups: provider, bucket, credentials as secrets (deferred; backups stay on the VPS until then)
+- [x] Notification channel: GitHub issues and notifications only (phase 4)
 - [ ] Confirm the account has GitHub Pro: branch protection and rulesets on private repos need it, and the merge gate depends on them (phase 5)
 - [ ] Anthropic API key stored as a GitHub secret, the per-run budget, installing the Claude GitHub App, and approval to create the merge-gate App (phase 5)
 - [ ] Production VPS and domain for the first real project (phase 8)
