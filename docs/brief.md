@@ -299,7 +299,6 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 **telemetry.yml details**
 
 - Runs from the gantry repo, so the schedule stays active even when a project repo is idle. GitHub disables schedules in public repos after 60 days without activity; Renovate commits keep gantry itself active.
-- Server checks use an SSH key restricted by a forced command in `authorized_keys` to `scripts/telemetry/collect.sh`, which prints the metrics as JSON.
 - Checks per project and server: `/healthz` of every project, disk usage, memory, TLS certificate expiry, age of the last backup, container state and restart counts. Projects are discovered from the Caddy site files on the server, so a new project needs no telemetry change.
 - The server side is `server/telemetry/collect.py`, the forced command of a dedicated telemetry SSH key: the key can read a JSON snapshot and nothing else. The checks and thresholds run in the workflow (`scripts/telemetry/telemetry.py`).
 - Failures become GitHub issues with the `telemetry` label, deduplicated by a stable key in the issue body, at most 5 new issues per run. A cleared finding closes its issue. An unreachable server opens one issue and closes nothing else.
