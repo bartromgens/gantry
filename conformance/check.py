@@ -209,10 +209,13 @@ def check_prod_compose(project: Project) -> list[Failure]:
         return []
     config = load_yaml(path) or {}
     services = config.get("services") or {}
-    if set(services) != {"web"}:
-        return [Failure("P1", f"services must be only 'web', found {sorted(services)}")]
+    if set(services) != {"web", "db"}:
+        return [Failure("P1", f"services must be 'web' and 'db', found {sorted(services)}")]
     web = services["web"] or {}
+    db = services["db"] or {}
     failures = []
+    if not config.get("name"):
+        failures.append(Failure("P1", "docker-compose.prod.yml must set the project name"))
     image = str(web.get("image", ""))
     if not (image.startswith("ghcr.io/") and image.endswith(":${GIT_SHA}")):
         failures.append(Failure("P1", f"web image must be ghcr.io/...:${{GIT_SHA}}, got '{image}'"))
@@ -225,6 +228,20 @@ def check_prod_compose(project: Project) -> list[Failure]:
     network = (config.get("networks") or {}).get("gantry") or {}
     if network.get("external") is not True:
         failures.append(Failure("P1", "the gantry network must be external"))
+
+    db_image = str(db.get("image", ""))
+    if not db_image.startswith(("postgres:", "postgis/postgis:")):
+        failures.append(
+            Failure("P1", f"db image must be postgres or postgis/postgis, got '{db_image}'")
+        )
+    if "gantry" in (db.get("networks") or {}):
+        failures.append(Failure("P1", "db must not join the gantry network"))
+    if not any(str(v).startswith("db:") for v in db.get("volumes") or []):
+        failures.append(Failure("P1", "db must keep its data in the named volume 'db'"))
+    if (db.get("labels") or {}).get("gantry.backup") != "postgres":
+        failures.append(Failure("P1", "db must have the label gantry.backup: postgres"))
+    if "POSTGRES_PASSWORD" not in str((db.get("environment") or {}).get("POSTGRES_PASSWORD", "")):
+        failures.append(Failure("P1", "db must take POSTGRES_PASSWORD from .env"))
     return failures
 
 

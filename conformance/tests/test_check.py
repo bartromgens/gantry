@@ -110,8 +110,14 @@ def test_dockerfile_needs_git_sha(project: Path, gantry_root: Path) -> None:
         (":${GIT_SHA}", ":latest"),
         ("env_file: .env", "env_file: prod.env"),
         ("external: true", "external: false"),
-        ("    networks:\n      gantry:\n        aliases: [canary]\n", ""),
-        ("services:\n", "services:\n  db:\n    image: postgres:18\n"),
+        ("      gantry:\n        aliases: [canary]\n", ""),
+        ("services:\n", "services:\n  cache:\n    image: redis:8\n"),
+        ("name: canary\n", ""),
+        ("image: postgres:18", "image: mysql:9"),
+        ("      - db:/var/lib/postgresql\n", "      - ./data:/var/lib/postgresql\n"),
+        ("      gantry.backup: postgres\n", "      other: label\n"),
+        ("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}", "POSTGRES_PASSWORD: hunter2"),
+        ("    labels:\n", "    networks: [gantry]\n    labels:\n"),
     ],
 )
 def test_prod_compose(project: Path, gantry_root: Path, old: str, new: str) -> None:

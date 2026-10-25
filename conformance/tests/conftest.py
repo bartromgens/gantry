@@ -80,8 +80,19 @@ services:
     image: ghcr.io/bartromgens/canary:${GIT_SHA}
     env_file: .env
     networks:
+      default:
       gantry:
         aliases: [canary]
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - db:/var/lib/postgresql
+    labels:
+      gantry.backup: postgres
+volumes:
+  db:
 networks:
   gantry:
     external: true

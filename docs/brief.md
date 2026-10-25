@@ -44,7 +44,7 @@ These choices are settled. Build on them as stated.
 | Automation | GitHub Actions, GitHub-hosted runners by default | Optional self-hosted runner on a separate VPS later; never on the production VPS |
 | Backend | Python, Django, Django REST Framework | Dependencies managed with uv |
 | Frontend | Angular with Angular Material, latest stable at project creation | Standalone components, signals, built-in control flow |
-| Database | PostgreSQL, one shared instance, one database and role per project | No PostGIS by default; the `postgis/postgis` image is a drop-in swap later |
+| Database | PostgreSQL, one container per project, in the project's `docker-compose.prod.yml` | Each project picks its own version; no PostGIS by default, the `postgis/postgis` image is a drop-in swap per project |
 | Containers | Docker images built in Actions, pushed to GHCR | Images tagged with the commit SHA |
 | Deploys | Docker Compose over SSH, with one shared Caddy for TLS and routing | Per-project subdomains |
 | Python quality | Ruff (lint and format), mypy with django-stubs and djangorestframework-stubs | mypy in strict mode |
@@ -79,7 +79,7 @@ The gantry repo holds everything shared; each project repo holds its own code pl
 **Where things run**
 
 - GitHub-hosted runners: all CI, builds, agent runs and deploys. Later, CI and e2e may move to a self-hosted runner on a separate VPS (see Central workflows).
-- VPS: Caddy, app containers, the shared Postgres instance, the backup job.
+- VPS: the shared Caddy, each project's app and Postgres containers, the backup job.
 - Sentry: error tracking, releases, Seer root cause analysis.
 - Agents never hold the deploy SSH key. Only the deploy and ops workflows do.
 
@@ -119,7 +119,6 @@ gantry/
   server/
     cloud-init.yml         # or an Ansible playbook: provisions the VPS
     caddy/                 # shared Caddy, imports each project's Caddyfile
-    postgres/              # shared Postgres config, per-project DB/role creation
     backup/                # nightly pg_dump to off-box storage, restore script
   scenarios/               # deliberate failure scenarios and expected outcomes
   evals/
@@ -258,7 +257,7 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 
 **deploy.yml details**
 
-1. Copy `docker-compose.prod.yml` and the `Caddyfile` to `/srv/<project>/` on the VPS, and write `.env` there from GitHub secrets, including `GIT_SHA`.
+1. Copy `docker-compose.prod.yml` to `/srv/<project>/` and the `Caddyfile` to `/srv/caddy/sites/<project>.Caddyfile` on the VPS, and write `.env` there from GitHub secrets, including `GIT_SHA`.
 2. Pull the image and run `migrate` in a one-off container. If migrations fail, stop: the old container keeps serving.
 3. `docker compose up -d` to switch to the new image, then reload Caddy.
 4. **Verify:** poll `https://<domain>/healthz` for up to 120 seconds until `version` equals the new SHA, then run `make smoke BASE_URL=<production URL>`.
@@ -353,10 +352,10 @@ Without a human reviewer, verify is the last check before a problem reaches user
 The VPS is provisioned entirely from `server/`, so it can be rebuilt from scratch; rebuilding the test VPS is part of phase 3.
 
 - **Provisioning:** cloud-init or an Ansible playbook installs Docker, creates the deploy user, applies the server baseline from the Security section, and installs the Docker Compose plugin.
-- **Proxy:** one Caddy container, run with Docker Compose from `server/caddy/`, imports `/srv/*/Caddyfile`, terminates TLS with Let's Encrypt and routes by hostname to project containers on the `gantry` network. Wildcard DNS for the sandbox domain points at the test VPS.
-- **Postgres:** one shared instance, run with Docker Compose from `server/postgres/`, on the shared `gantry` Docker network that project containers join. A script in `server/postgres/` creates a database and role per project with a generated password and stores the resulting `DATABASE_URL` as a secret in the project repo with `gh secret set`.
+- **Proxy:** one Caddy container, run with Docker Compose from `server/caddy/`, imports `/srv/caddy/sites/*.Caddyfile`, terminates TLS with Let's Encrypt and routes by hostname to project containers on the `gantry` network. Wildcard DNS for the sandbox domain points at the test VPS.
+- **Postgres:** one container per project, defined in the project's `docker-compose.prod.yml` with a named volume, on the project's own network only. Its password is the project's `POSTGRES_PASSWORD` secret; the deploy builds `DATABASE_URL` from it.
 - **Migrations:** run in a one-off container before the new version starts (see deploy.yml), never in the container's startup command.
-- **Backups:** a nightly `pg_dump` per database to off-box object storage, with 14 days of retention. `server/backup/restore.sh` restores one database; test it in phase 4.
+- **Backups:** a nightly `pg_dump` of every container labelled `gantry.backup: postgres` to off-box object storage, with 14 days of retention. `server/backup/restore.sh` restores one database; test it in phase 4.
 - **Logs:** Docker's log rotation enabled so logs cannot fill the disk.
 
 ## Testing gantry itself
@@ -405,7 +404,7 @@ Work through these in order; each phase ends with a PR and a short note in `docs
 | --- | --- | --- |
 | 1. Skeleton | Gantry repo layout, `contract.md`, `spec.md`, AGENTS.md template, `conformance/check.py` with tests, `self-ci.yml`, pre-commit, Renovate config | Gantry's own CI is green: actionlint, shellcheck, Ruff, conformance tests |
 | 2. Canary | Generate `gantry-canary` from `spec.md` with Bart watching; fix gaps in the spec, not only in the output | Conformance passes; `make check`, `test` and `e2e` pass locally |
-| 3. Pipeline | Test VPS provisioned from `server/`; `ci`, `build`, `deploy` workflows; Sentry wired up; each workflow also runnable via `workflow_dispatch` | A commit to the canary's `main` reaches production and passes smoke tests with no manual steps; the VPS can be rebuilt from scratch |
+| 3. Pipeline | Test VPS provisioned from `server/`; `ci`, `build`, `deploy` workflows; Sentry wired up; each workflow also runnable via `workflow_dispatch` | A commit to the canary's `main` reaches production and passes smoke tests with no manual steps; the VPS can be rebuilt from scratch (rebuild test deferred by Bart, see `docs/log.md`) |
 | 4. Break it | Phase 4 scenarios; `ops.yml`; `telemetry.yml`; backups and restore | Every phase 4 scenario produces its expected outcome; a restore of the canary database succeeds |
 | 5. Agent | `agent.yml`, label gate, limits, `review.yml`, `merge.yml`, policy check, merge-gate App, Seer setup; phase 5 scenarios; eval tickets | All eval tickets run; results recorded; every phase 5 scenario produces its expected outcome |
 | 6. Reproducibility | Generate two or three fresh projects from `spec.md` | Each passes conformance; differences recorded, and any that touch the contract fixed in the spec |
@@ -417,9 +416,9 @@ Work through these in order; each phase ends with a PR and a short note in `docs
 Claude Code must ask for these when it reaches the phase that needs them, and never guess them.
 
 - [x] GitHub account: `bartromgens`. `gantry` and `gantry-canary` are both private for now; `bartromgens/gantry` already exists (phase 1)
-- [ ] Test VPS provider and address, and the SSH key to use (phase 3)
-- [ ] Sandbox domain with wildcard DNS (phase 3)
-- [ ] Sentry organization and the canary project slug (phase 3)
+- [x] Test VPS: Leaseweb, `62.212.79.172`, Ubuntu 24.04; deploy key `gantry-deploy` in `server/keys/deploy.pub` (phase 3)
+- [x] Sandbox domain: `*.sandbox.romgens.com`, pointing at the test VPS (phase 3)
+- [x] Sentry organization `bartromgens`, canary project `gantry-canary` (phase 3)
 - [ ] Off-box storage for backups: provider, bucket, credentials as secrets (phase 4)
 - [ ] Notification channel for failed deploys and telemetry issues: GitHub notifications only, email, or a push service such as ntfy (phase 4)
 - [ ] Confirm the account has GitHub Pro: branch protection and rulesets on private repos need it, and the merge gate depends on them (phase 5)

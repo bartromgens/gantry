@@ -1,0 +1,2 @@
+# Site blocks come from the projects; see docker-compose.yml.
+import /etc/caddy/sites/*.Caddyfile
