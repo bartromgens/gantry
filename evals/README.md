@@ -16,3 +16,7 @@ it `agent`, and record from the runs:
 
 Tickets 09 and 10 are deliberately awkward: several models, migrations, and a
 permission rule the reviewer should check.
+
+## Notes on the runs
+
+- **01-note-count (2026-10-25), the first end-to-end run.** The agent run itself took 3m21s and 23 turns; Claude reported $0.20 at API rates (not billed: the run uses a subscription token). Label to production took about 25 minutes, but that includes five pipeline fixes made by hand while it ran (the `human_interventions` column): the push on a revoked token, the push check using `git fetch`, a mypy failure from the missing `settings_local.py` on a clean checkout, a stale merge preview, and two review-workflow bugs. None were the agent's mistakes. The AI review approved in round 1 with a minor finding the agent had left in ("1 notes" in the singular), counted as one defect after merge.
