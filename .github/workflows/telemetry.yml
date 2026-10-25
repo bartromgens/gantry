@@ -1,0 +1,63 @@
+name: telemetry
+
+# Scheduled, deterministic checks of the VPS and every project on it. Runs from the
+# gantry repo, so the schedule stays active even when a project repo is idle.
+# Findings become issues in this repo with the `telemetry` label, one per finding
+# (deduplicated by a key in the body), at most 5 new per run; cleared findings close
+# their issue.
+#
+# Repository variables: TELEMETRY_HOST, TELEMETRY_KNOWN_HOSTS (ssh-keyscan output).
+# Secret: TELEMETRY_SSH_KEY, the private key that may only run server/telemetry/collect.py.
+
+on:
+  schedule:
+    - cron: "17 */3 * * *" # every 3 hours
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: telemetry
+  cancel-in-progress: false
+
+jobs:
+  telemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+
+      - name: Collect a snapshot from the VPS
+        id: collect
+        env:
+          TELEMETRY_SSH_KEY: ${{ secrets.TELEMETRY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.TELEMETRY_KNOWN_HOSTS }}
+          HOST: ${{ vars.TELEMETRY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$TELEMETRY_SSH_KEY" >~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+          # The key's forced command runs collect.py whatever we send.
+          ssh -o BatchMode=yes -o ConnectTimeout=20 "deploy@$HOST" >snapshot.json
+
+      - name: Check and update issues
+        run: uv run python scripts/telemetry/telemetry.py snapshot.json --repo "$GITHUB_REPOSITORY" --run-url "$RUN_URL"
+
+      - name: Report an unreachable server
+        if: failure() && steps.collect.outcome == 'failure'
+        run: |
+          uv run python scripts/telemetry/telemetry.py --repo "$GITHUB_REPOSITORY" --run-url "$RUN_URL" \
+            --unreachable "Collecting the snapshot over SSH failed; see the run for the error."

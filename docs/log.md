@@ -64,3 +64,10 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **`restore.sh` restores into a scratch database `<db>_restore` by default**; replacing the live database needs `--overwrite-live`.
 - **Scripts tested locally** against a throwaway Postgres container: backup, restore into scratch and over live after deleting rows, retention, the refusal without `--overwrite-live`, and the missing-container cases.
 - **Notifications: GitHub issues and notifications only (Bart's decision).** Failed deploys already open an assigned issue; telemetry will do the same.
+- **Telemetry splits collection from checking.** `server/telemetry/collect.py` (standard library only, for the server's Python 3.12) prints a read-only JSON snapshot; the thresholds live in `scripts/telemetry/telemetry.py` in gantry, where they are unit-tested and change without touching the server. The telemetry SSH key is authorized on the deploy user with `restrict,command=…/collect.py`, so it can run that script and nothing else.
+- **Projects are discovered on the server** from `/srv/caddy/sites/*.Caddyfile` (name and domain) and from container labels, so adding a project needs no telemetry configuration.
+- **Telemetry issues open in the gantry repo for now**, with the workflow's own `GITHUB_TOKEN`. Issues in each project's repo and the Dependabot alerts check need a GitHub App with access to every repo, which phase 5's merge-gate App can provide.
+- **Telemetry runs every 3 hours**, not hourly: the repos are private, so every run costs Actions minutes (about 1 minute per run, roughly 240 minutes a month).
+- **A new database is not flagged for a missing backup until it is 30 hours old**, so a new project does not raise an issue before its first nightly backup.
+- **Scenario 05 corrected:** `ops.yml prune-images` frees space taken by unused images; it cannot remove a `fallocate` file. The issue closes once the file is removed. Scenario 08 (restore) is added for phase 4's restore exit criterion.
+- **Dry runs against the live server:** the collector ran once from `/tmp` (then removed), and the checks on its snapshot found nothing; the live certificate has 89.9 days left.

@@ -115,11 +115,12 @@ gantry/
     tests/
   scripts/
     policy-check.py        # merge gate policy: protected paths
-    telemetry/             # app health, disk, certificates, backups, restarts checks
+    telemetry/             # checks a server snapshot, opens and closes telemetry issues
   server/
     cloud-init.yml         # or an Ansible playbook: provisions the VPS
     caddy/                 # shared Caddy, imports each project's Caddyfile
-    backup/                # nightly pg_dump to off-box storage, restore script
+    backup/                # nightly pg_dump (on the VPS for now), restore script
+    telemetry/             # collect.py: the read-only snapshot the telemetry key may run
   scenarios/               # deliberate failure scenarios and expected outcomes
   evals/
     tickets/               # ~10 eval tickets for the canary app
@@ -253,7 +254,7 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 | `merge.yml` | `status` event for `ai-review` (CI has passed by then) | Policy check, then squash merge through the merge-gate App | Merge-gate App key |
 | `conformance.yml` | `pull_request` and weekly | Runs `conformance/check.py` | None |
 | `ops.yml` | `workflow_dispatch` | Allowlisted operations only | Deploy SSH key |
-| `telemetry.yml` | schedule, in gantry repo | Deterministic checks across all projects | VPS check SSH key, merge-gate App key |
+| `telemetry.yml` | schedule (every 3 hours), in gantry repo | Deterministic checks across all projects | Telemetry SSH key (runs only `collect.py`) |
 
 **deploy.yml details**
 
@@ -299,8 +300,10 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 
 - Runs from the gantry repo, so the schedule stays active even when a project repo is idle. GitHub disables schedules in public repos after 60 days without activity; Renovate commits keep gantry itself active.
 - Server checks use an SSH key restricted by a forced command in `authorized_keys` to `scripts/telemetry/collect.sh`, which prints the metrics as JSON.
-- Checks per project and server: `/healthz` of every project, disk usage, memory, TLS certificate expiry, age of the last backup, container restart counts, open Dependabot alerts.
-- Failures become GitHub issues in the affected repo with the `telemetry` label, deduplicated by a stable key in the issue body. Maximum 5 new issues per run.
+- Checks per project and server: `/healthz` of every project, disk usage, memory, TLS certificate expiry, age of the last backup, container state and restart counts. Projects are discovered from the Caddy site files on the server, so a new project needs no telemetry change.
+- The server side is `server/telemetry/collect.py`, the forced command of a dedicated telemetry SSH key: the key can read a JSON snapshot and nothing else. The checks and thresholds run in the workflow (`scripts/telemetry/telemetry.py`).
+- Failures become GitHub issues with the `telemetry` label, deduplicated by a stable key in the issue body, at most 5 new issues per run. A cleared finding closes its issue. An unreachable server opens one issue and closes nothing else.
+- For now issues open in the gantry repo, using the workflow's own token. Opening them in the affected project's repo, and the open Dependabot alerts check, need a GitHub App with access to every repo: deferred to the merge-gate App in phase 5.
 - Error triage is not done here; Sentry Seer handles it (see below).
 
 **Sentry Seer**
@@ -378,9 +381,10 @@ Each scenario is a branch or script plus its expected outcome. All must pass bef
 | Migration that fails on deploy | Deploy stops before switching; previous version keeps serving; issue opened | 4 |
 | Image that boots but reports the old SHA | Verify fails, issue opened, Bart notified | 4 |
 | Smoke test fails in production | Issue opened, Bart notified | 4 |
-| Disk filled with `fallocate` | Telemetry issue; `ops.yml prune-images` resolves it | 4 |
-| Latest backup deleted | Telemetry flags a stale backup | 4 |
-| App container stopped | Telemetry flags the failing `/healthz` | 4 |
+| Disk filled with `fallocate` | Telemetry issue; it closes once the space is freed | 4 |
+| Backups stale or deleted | Telemetry flags the backup | 4 |
+| App container stopped | Telemetry flags `/healthz` and the container; `ops.yml restart` recovers | 4 |
+| Restore the canary database from a backup | Restored database has the canary's tables and data | 4 |
 | Endpoint that raises an exception | Sentry event, Seer analysis, PR, AI review, merge, verified deploy | 5 |
 | `agent` label applied by a non-allowlisted account | Agent workflow exits without running | 5 |
 | Agent PR touches `.github/` | Policy check labels it needs-attention; not merged | 5 |
