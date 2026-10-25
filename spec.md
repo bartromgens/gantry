@@ -106,7 +106,7 @@ import dj_database_url
 DEBUG = True
 SECRET_KEY = "change-me-to-a-random-secret-key"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
-DATABASES = {"default": dj_database_url.parse("postgres://app:app@localhost:5433/app")}
+DATABASES = {"default": dj_database_url.parse("postgres://app:app@localhost:55432/app")}
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 ```
@@ -380,8 +380,8 @@ services:
       POSTGRES_DB: app
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
-    # Host port 5433, so it does not clash with a Postgres already running on the machine.
-    ports: ["127.0.0.1:${DB_PORT:-5433}:5432"]
+    # An uncommon host port, so it does not clash with a local Postgres (often on 5432 or 5433).
+    ports: ["127.0.0.1:${DB_PORT:-55432}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app"]
       interval: 2s
