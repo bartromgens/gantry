@@ -290,7 +290,7 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 **merge.yml details (the merge gate)**
 
 - Plain code, no LLM (`scripts/agent/merge_gate.py`). Runs on `status` events, only when the merge-gate App set `ai-review` to success.
-- Merges only when the PR comes from a branch in this repository (never a fork), targets the default branch, is not a draft, its head is still the approved commit, its author is allowed (default: `claude[bot]` and Bart), every check run passed including the required CI checks, and the newest `ai-review` status is success and was set by the App.
+- Merges only when the PR comes from a branch in this repository (never a fork), targets the default branch, is not a draft, its head is still the approved commit, its author is allowed (default: `claude[bot]` and Bart), every check run passed including the required CI checks, and the newest `ai-review` status is success and was set by the App, and nobody's latest review requests changes (a person's "Request changes" blocks the merge until they approve or dismiss it; a later review by the same reviewer replaces an earlier one).
 - Policy check: changes to `.github/`, Docker and Compose files, the `Caddyfile` or the `Makefile` label the PR `needs-attention` and assign Bart instead.
 - Squash-merges through the merge-gate App with `--match-head-commit`, so a commit pushed after the checks cannot be merged by accident.
 - Build, deploy and verify then run as described above.
