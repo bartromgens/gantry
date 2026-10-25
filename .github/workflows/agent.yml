@@ -157,18 +157,21 @@ jobs:
           issue="$NUMBER"
           if [[ "$MODE" == rework ]]; then
             issue="$(gh pr view "$NUMBER" --json body --jq .body | grep -oiE '(closes|fixes|resolves) #[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)"
-            # The newest review comment, and only one written by the merge-gate App.
+            # The newest review from the merge-gate App: a formal review, or the plain
+            # comment it falls back to. Only the App's own words count.
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/reviews" --paginate --slurp >"$RUNNER_TEMP/pr-reviews.json"
             gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate --slurp >"$RUNNER_TEMP/pr-comments.json"
-            python3 - "$RUNNER_TEMP/pr-comments.json" >.agent/review.md <<'PY'
+            python3 - "$RUNNER_TEMP/pr-reviews.json" "$RUNNER_TEMP/pr-comments.json" >.agent/review.md <<'PY'
           import json, os, sys
           app = os.environ["APP_BOT"]
-          reviews = [
-              c["body"]
-              for page in json.load(open(sys.argv[1]))
-              for c in page
-              if c["user"]["login"] == app and c["body"].startswith("<!-- gantry-review")
-          ]
-          print(reviews[-1] if reviews else "No review comment found.")
+          found = []
+          for path, when in ((sys.argv[1], "submitted_at"), (sys.argv[2], "created_at")):
+              for page in json.load(open(path)):
+                  for item in page:
+                      body = item.get("body") or ""
+                      if item["user"]["login"] == app and body.startswith("<!-- gantry-review"):
+                          found.append((item[when], body))
+          print(max(found)[1] if found else "No review found.")
           PY
           fi
           if [[ -n "$issue" ]]; then
