@@ -8,6 +8,8 @@ Ask Bart for these before starting: project name, subdomain, Sentry project slug
 
 Work through the sections in order, committing after each.
 
+[gantry-canary](https://github.com/bartromgens/gantry-canary) is the reference implementation of this spec. When a step is unclear, look at how the canary does it; its notes model and page are canary-specific and not part of the spec.
+
 ## Project Structure
 
 ```
@@ -67,7 +69,8 @@ uv run django-admin startproject config .
 uv run python manage.py startapp api
 ```
 
-Remove the `main.py` that `uv init` creates.
+- Remove the `main.py` that `uv init` creates, and the `backend/.python-version` it writes; the root `.python-version` applies.
+- Annotate `main()` in the generated `manage.py` with `-> None`, for mypy strict.
 
 ### 2.2 Settings pattern
 
@@ -78,13 +81,13 @@ In `config/settings.py`:
 - `SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")`. Django refuses to start with an empty key, so a missing secret fails loudly.
 - `DEBUG = False`.
 - `ALLOWED_HOSTS` split from the comma-separated env var; `CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS]`.
-- `DATABASES = {"default": dj_database_url.config(conn_max_age=600)}` (reads `DATABASE_URL`).
+- `DATABASES` parsed from `DATABASE_URL` with `dj_database_url.parse(..., conn_max_age=600)`, and `{}` when it is unset. (`dj_database_url.config()` logs a warning on every command when the variable is unset, as in local development.)
 - `GIT_SHA = os.environ.get("GIT_SHA", "dev")`.
 - `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, secure session and CSRF cookies. Caddy redirects HTTP to HTTPS, so `SECURE_SSL_REDIRECT` stays off.
 - `INSTALLED_APPS`: add `rest_framework`, `drf_spectacular`, `api`.
 - `MIDDLEWARE`: `api.middleware.HealthzMiddleware` first, then whitenoise right after `SecurityMiddleware`.
-- Whitenoise: `STATIC_ROOT = BASE_DIR / "staticfiles"`, `WHITENOISE_ROOT = BASE_DIR / "frontend_dist"` (serves the Angular build at `/`).
-- DRF: `DEFAULT_SCHEMA_CLASS` from drf-spectacular, `SessionAuthentication`, `IsAuthenticated` as the default permission.
+- Whitenoise: `STATIC_ROOT = BASE_DIR / "staticfiles"`, `CompressedManifestStaticFilesStorage`, and `FRONTEND_DIST = BASE_DIR / "frontend_dist"` served at `/` through `WHITENOISE_ROOT` (only when the directory exists, so development and tests don't warn) with `WHITENOISE_INDEX_FILE = True`.
+- DRF: `DEFAULT_SCHEMA_CLASS` from drf-spectacular, `SessionAuthentication`, `IsAuthenticated` as the default permission, page-number pagination. JSON only: `JSONRenderer` and `JSONParser` as the only renderer and parser (this keeps the generated client to one content type), and `TEST_REQUEST_DEFAULT_FORMAT = "json"`.
 - Sentry: `sentry_sdk.init(dsn=SENTRY_DSN, environment=SENTRY_ENVIRONMENT, release=GIT_SHA, traces_sample_rate=0.1)` when `SENTRY_DSN` is set.
 - At the **bottom** of the file, import overrides:
 
@@ -103,7 +106,7 @@ import dj_database_url
 DEBUG = True
 SECRET_KEY = "change-me-to-a-random-secret-key"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
-DATABASES = {"default": dj_database_url.parse("postgres://app:app@localhost:5432/app")}
+DATABASES = {"default": dj_database_url.parse("postgres://app:app@localhost:55432/app")}
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 ```
@@ -139,12 +142,23 @@ class HealthzMiddleware:
 ```
 
 - **`GET /api/config/`**: public; returns `{"sentry_dsn", "environment", "release"}` so the frontend gets runtime config without a rebuild.
-- **`/api/schema/`**: the OpenAPI schema from drf-spectacular.
-- **`config/urls.py`**: `api.urls` under `/api/`, `admin/`, and a final catch-all that returns `frontend_dist/index.html` so Angular routes work on reload.
+- **Login**, because every API endpoint requires it by default:
+  - `GET /api/auth/me/`: public; the logged-in user, or 204 when logged out. Decorated with `ensure_csrf_cookie`, so the frontend's first call sets Django's CSRF cookie.
+  - `POST /api/auth/login/` (public) and `POST /api/auth/logout/`, using Django's `authenticate`, `login` and `logout`.
+- **`/api/schema/`**: the OpenAPI schema from drf-spectacular. Give every function-based view an `extend_schema` with its request and response serializers, so the generated client is typed.
+- **`config/urls.py`**: `api.urls` under `/api/`, `admin/`, and a final catch-all (excluding `api/`, `admin/` and `static/`) that returns `FRONTEND_DIST / "index.html"`, or 404 when there is no build, so Angular routes work on reload.
 
 ### 2.4 Tests
 
-`backend/tests/` with pytest-django and factory_boy. Start with tests for `/healthz` (ok and database down) and `/api/config/`.
+`backend/tests/` with pytest-django and factory_boy. Start with tests for `/healthz` (ok, database down, and a host outside `ALLOWED_HOSTS`), `/api/config/`, login and logout, and the SPA fallback with and without a build (override `FRONTEND_DIST` with a temporary directory, so the result does not depend on a local build).
+
+Tests need Postgres: `docker compose up -d db` locally, a Postgres service in CI.
+
+Tool settings in `backend/pyproject.toml` that the generated code needs:
+
+- Ruff: ignore `RUF012` (Django `Meta` and DRF class attributes are lists by convention), and `SIM105` in `config/settings.py` (keeps the `settings_local` import readable). Exclude `api/migrations`.
+- mypy: exclude `api/migrations/`; `follow_imports = "skip"` for `factory` (factory_boy has no type hints), and `disallow_subclassing_any = false`, `warn_return_any = false` for `tests.*`. Create objects in tests with `Factory.create()`, which mypy sees as `Any`, not `Factory()`.
+- pytest: `filterwarnings = ["ignore:No directory at:UserWarning"]` (whitenoise warns that `staticfiles/` is missing when collectstatic has not run).
 
 ## 3. Frontend: Angular + Angular Material
 
@@ -162,12 +176,15 @@ if [ -n "$REQUIRED_NODE" ] && [ "$CURRENT_NODE" -lt "$REQUIRED_NODE" ]; then
 fi
 ```
 
-Then scaffold, and record the Node version for the central workflows:
+Then scaffold, and record the Node major version for the central workflows and the Dockerfile (`node:<major>-slim`; `node --version` would write a leading `v` that breaks the image tag):
 
 ```bash
-npx @angular/cli@latest new frontend --style=scss --ssr=false --skip-git
-node --version > frontend/.nvmrc
+npx @angular/cli@latest new frontend --style=scss --ssr=false --skip-git --interactive=false --defaults
+node -p 'process.versions.node.split(".")[0]' > frontend/.nvmrc
+rm frontend/README.md
 ```
+
+`ng new` already adds Prettier and a `.prettierrc`.
 
 ### 3.2 Add Angular Material
 
@@ -180,15 +197,22 @@ npx ng add @angular/material --skip-confirmation
 
 - A Material toolbar (`mat-toolbar`) with app title "<Project Name>".
 - A Material sidenav layout (`mat-sidenav-container`).
-- A home page component, created with `ng generate`, showing a Material card with the `/healthz` response.
+- A home page component, created with `ng generate`, showing a Material card with the `/healthz` response (`data-testid="health"`, for the smoke test).
+- Login: an `Auth` service holding the user in a signal (`load()`, `login()`, `logout()`), a functional `authGuard` that redirects to `/login?next=…`, a login page with a typed reactive form, and the username with a "Log out" button in the toolbar.
 
 Follow the frontend conventions throughout: standalone components only, signals for state, built-in control flow (`@if`, `@for`), `inject()` over constructor injection, typed reactive forms.
 
 ### 3.4 API access
 
 - `app.config.ts`: `provideHttpClient(withXsrfConfiguration({ cookieName: "csrftoken", headerName: "X-CSRFToken" }))`, matching Django's CSRF names.
-- API client generated from `/api/schema/` into `src/app/api/` (pick a maintained Angular generator such as ng-openapi-gen and record the choice). Add an `npm run api` script; the generated code is committed and excluded from lint.
-- Sentry: `@sentry/angular`, initialised from `/api/config/` in `provideAppInitializer`, with the Sentry error handler and tracing providers.
+- API client generated with ng-openapi-gen into `src/app/api/`, configured in `ng-openapi-gen.json` (`input: openapi.yaml`, `output: src/app/api`). It generates functions called through the `Api` service: `await api.invoke(notesList, { page: 1 })`. The `npm run api` script writes the schema with drf-spectacular, without a running server, then generates the client:
+
+  ```json
+  "api": "uv --directory ../backend run python manage.py spectacular --file ../frontend/openapi.yaml --validate && ng-openapi-gen"
+  ```
+
+  Commit `openapi.yaml` and the generated code. Exclude `src/app/api/` from ESLint, Prettier and coverage.
+- Sentry: `@sentry/angular`. In `provideAppInitializer`, fetch `/api/config/`, call `Sentry.init` (with `browserTracingIntegration` and `tracesSampleRate: 0.1`) when the DSN is set, inject `Sentry.TraceService`, and load the logged-in user. Provide `Sentry.createErrorHandler()` as the `ErrorHandler`.
 
 ### 3.5 Proxy config
 
@@ -204,52 +228,82 @@ Create `frontend/proxy.conf.json` and set it as `proxyConfig` in the `serve` opt
 ## 4. E2E: Playwright
 
 ```bash
-npm init playwright@latest e2e -- --quiet --lang=ts --no-browsers
+npm init -y playwright@latest e2e -- --quiet --lang=ts --no-browsers --no-examples
+mkdir e2e/tests
+npm --prefix e2e install -D typescript
 ```
 
-- `baseURL` from the `BASE_URL` environment variable, default `http://localhost:8000`.
-- One `@smoke` test that loads the home page and sees the health card. Smoke tests are read-only or use the `smoke_user` account, and finish in under 60 seconds.
+- Replace the generated `playwright.config.ts` with a short one: `testDir: './tests'`, `baseURL` from the `BASE_URL` environment variable (default `http://localhost:8000`), Chromium only.
+- `e2e/tsconfig.json` with `strict`, `noEmit` and `types: ["node"]`, so `make check` type-checks the tests.
+- `@smoke` tests that cover every core user path, not just page loads: at least the health card, and logging in. Smoke tests are read-only or use the smoke account and delete what they create, and finish in under 60 seconds.
+- The smoke account's credentials come from the `SMOKE_USER` environment variable as `username:password`. In production it holds the secret named by `smoke_user` in `.gantry.yml`; the e2e Compose stack creates a matching account (section 6.2).
 
 ## 5. Quality and the Makefile
 
 - **Ruff** in `backend/pyproject.toml`: lint and format.
 - **mypy** strict, with the django-stubs and djangorestframework-stubs plugins.
 - **pytest**: `DJANGO_SETTINGS_MODULE = "config.settings"`, coverage to `coverage.xml`.
-- **Frontend**: `ng add angular-eslint`, Prettier with eslint-config-prettier. Keep `strict` and `strictTemplates` from `ng new`. Unit tests with the Angular CLI default runner, coverage as lcov.
+- **Frontend**: `ng add angular-eslint`, then `npm install -D eslint-config-prettier` and add `require('eslint-config-prettier/flat')` last in `eslint.config.js`.
+- **Strictness**: set `compilerOptions.strict` and `angularCompilerOptions.strictTemplates` to `true` explicitly in `frontend/tsconfig.json`. Angular 22 with TypeScript 6 makes them the default and no longer writes them, but the contract (Q2) requires them in the file.
+- **Unit tests**: the Angular CLI default runner (Vitest), with `npm install -D @vitest/coverage-v8` for coverage as lcov. In `angular.json`, set the test options `coverageInclude: ["src/app/**/*.ts"]` (so untested files count) and `coverageExclude` for `src/app/api/**` and spec files. API calls resolve after the test flushes them, so wait with `setTimeout` before `fixture.whenStable()`.
 
-The Makefile implements the contract's targets:
+The Makefile implements the contract's targets. Run frontend and e2e tools from inside their directory: `npm --prefix … exec` keeps the current directory, so `prettier .` would check the whole repository.
 
 ```make
+# Targets from gantry's contract (contract.md, item M1).
+
+export PYTHON_VERSION := $(shell cat .python-version)
+export NODE_VERSION := $(shell cat frontend/.nvmrc)
+DIFF_COVERAGE := $(shell sed -n 's/^diff_coverage: *//p' .gantry.yml)
+DIFF_BASE ?= origin/main
+
+BACKEND := uv --directory backend run
+E2E := npm --prefix e2e exec --
+
+.PHONY: install fix check test e2e smoke
+
 install:
 	uv --directory backend sync --frozen
 	npm --prefix frontend ci
 	npm --prefix e2e ci
+	$(E2E) playwright install chromium
 
 fix:
-	uv --directory backend run ruff check --fix .
-	uv --directory backend run ruff format .
-	npm --prefix frontend exec -- prettier --write .
-	npm --prefix frontend exec -- ng lint --fix
+	$(BACKEND) ruff check --fix .
+	$(BACKEND) ruff format .
+	cd frontend && npx prettier --write .
+	cd frontend && npx ng lint --fix
 
 check:
-	uv --directory backend run ruff check .
-	uv --directory backend run ruff format --check .
-	uv --directory backend run mypy .
-	npm --prefix frontend exec -- prettier --check .
-	npm --prefix frontend exec -- ng lint
-	npm --prefix frontend exec -- tsc --noEmit -p tsconfig.app.json
+	$(BACKEND) ruff check .
+	$(BACKEND) ruff format --check .
+	$(BACKEND) mypy .
+	cd frontend && npx prettier --check .
+	cd frontend && npx ng lint
+	cd frontend && npx tsc --noEmit -p tsconfig.app.json
+	cd frontend && npx tsc --noEmit -p tsconfig.spec.json
+	cd e2e && npx tsc --noEmit -p .
 
 test:
-	uv --directory backend run pytest --cov --cov-report=xml
-	npm --prefix frontend exec -- ng test --watch=false --coverage
-	# diff-cover on both reports, threshold from diff_coverage in .gantry.yml
+	$(BACKEND) pytest --cov --cov-report=xml
+	cd frontend && npx ng test --watch=false --coverage --coverage-reporters=lcov
+	@# diff-cover cannot mix report formats, and lcov paths are relative to frontend/.
+	sed 's#^SF:#SF:frontend/#' frontend/coverage/frontend/lcov.info > frontend/coverage/lcov.info
+	@if git rev-parse -q --verify $(DIFF_BASE) >/dev/null; then \
+		uv run --project backend diff-cover backend/coverage.xml \
+			--compare-branch=$(DIFF_BASE) --fail-under=$(DIFF_COVERAGE) && \
+		uv run --project backend diff-cover frontend/coverage/lcov.info \
+			--compare-branch=$(DIFF_BASE) --fail-under=$(DIFF_COVERAGE); \
+	else \
+		echo "No $(DIFF_BASE); skipping diff coverage."; \
+	fi
 
 e2e:
 	docker compose up -d --build --wait
-	npm --prefix e2e exec -- playwright test; status=$$?; docker compose down -v; exit $$status
+	cd e2e && npx playwright test; status=$$?; cd .. && docker compose down -v; exit $$status
 
 smoke:
-	BASE_URL=$(BASE_URL) npm --prefix e2e exec -- playwright test --grep @smoke
+	cd e2e && BASE_URL=$(BASE_URL) npx playwright test --grep @smoke
 ```
 
 ## 6. Containers and deploy
@@ -275,7 +329,7 @@ FROM scratch AS frontend-dist
 COPY --from=frontend /frontend/dist/frontend/browser /
 
 FROM python:${PYTHON_VERSION}-slim AS app
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:<uv-version> /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PATH="/app/.venv/bin:$PATH"
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
@@ -293,7 +347,8 @@ CMD ["gunicorn", "config.wsgi", "--bind", "0.0.0.0:8000", "--workers", "3", "--a
 ```
 
 - `NODE_VERSION` and `PYTHON_VERSION` come from `frontend/.nvmrc` and `.python-version`; the Makefile and build.yml pass them as build args.
-- The uv image is pinned by digest, not `latest`, once Renovate is set up.
+- Use the current uv release as `<uv-version>`; Renovate then pins it and the base images by digest.
+- The Angular build inlines Google Fonts, so the image build needs network access.
 - `GIT_SHA` is declared last so it doesn't invalidate the cache of earlier layers.
 - The container never runs migrations at startup; deploy.yml runs `python manage.py migrate` in a one-off container first (section 6.3).
 
@@ -306,13 +361,17 @@ x-app: &app
   build:
     context: .
     args:
-      NODE_VERSION: ${NODE_VERSION}
-      PYTHON_VERSION: ${PYTHON_VERSION}
+      NODE_VERSION: ${NODE_VERSION:-}
+      PYTHON_VERSION: ${PYTHON_VERSION:-}
       GIT_SHA: compose
   environment:
     DATABASE_URL: postgres://app:app@db:5432/app
     DJANGO_SECRET_KEY: compose-only
     ALLOWED_HOSTS: localhost
+    # The account the smoke tests log in with.
+    DJANGO_SUPERUSER_USERNAME: smoke
+    DJANGO_SUPERUSER_PASSWORD: smoke-password
+    DJANGO_SUPERUSER_EMAIL: smoke@localhost
 
 services:
   db:
@@ -321,7 +380,8 @@ services:
       POSTGRES_DB: app
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
-    ports: ["5432:5432"]
+    # An uncommon host port, so it does not clash with a local Postgres (often on 5432 or 5433).
+    ports: ["127.0.0.1:${DB_PORT:-55432}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app"]
       interval: 2s
@@ -329,13 +389,13 @@ services:
 
   migrate:
     <<: *app
-    command: python manage.py migrate --noinput
+    command: sh -c "python manage.py migrate --noinput && python manage.py createsuperuser --noinput"
     depends_on:
       db: { condition: service_healthy }
 
   web:
     <<: *app
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -344,7 +404,7 @@ services:
       retries: 15
 ```
 
-The Makefile exports `NODE_VERSION` and `PYTHON_VERSION` from the version files. Use the same Postgres major version as the shared production instance.
+The Makefile exports `NODE_VERSION` and `PYTHON_VERSION` from the version files; the `:-` defaults let `docker compose up -d db` run without them. Secure cookies work over plain HTTP here because browsers treat `localhost` as secure. Use the same Postgres major version as the shared production instance.
 
 ### 6.3 `docker-compose.prod.yml`
 
@@ -408,9 +468,11 @@ Copy from gantry's `templates/`:
 Document this in the README:
 
 ```bash
+make install
 docker compose up -d db
 cp backend/config/settings_local.py.example backend/config/settings_local.py
 uv --directory backend run python manage.py migrate
+uv --directory backend run python manage.py createsuperuser
 uv --directory backend run python manage.py runserver
 npm --prefix frontend start        # http://localhost:4200, proxies /api to Django
 ```
