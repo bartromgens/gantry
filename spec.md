@@ -106,7 +106,7 @@ import dj_database_url
 DEBUG = True
 SECRET_KEY = "change-me-to-a-random-secret-key"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
-DATABASES = {"default": dj_database_url.parse("postgres://app:app@localhost:5432/app")}
+DATABASES = {"default": dj_database_url.parse("postgres://app:app@localhost:5433/app")}
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 ```
@@ -380,7 +380,8 @@ services:
       POSTGRES_DB: app
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
-    ports: ["5432:5432"]
+    # Host port 5433, so it does not clash with a Postgres already running on the machine.
+    ports: ["127.0.0.1:${DB_PORT:-5433}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app"]
       interval: 2s
@@ -394,7 +395,7 @@ services:
 
   web:
     <<: *app
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:

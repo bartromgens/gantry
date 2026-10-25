@@ -35,3 +35,4 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Smoke account:** Playwright reads `SMOKE_USER` as `username:password`. The e2e Compose stack creates the account with `createsuperuser --noinput`; in production it must be created once on the server (phase 3).
 - **Placeholder domain** `canary.sandbox.invalid` in the canary's `Caddyfile` and `.gantry.yml` until the sandbox domain is known (phase 3).
 - **Node 22** for the canary, the version installed locally; it satisfies Angular 22. Node 24 is the newer LTS; switch with a change instruction later if wanted.
+- **`make e2e` failed on Bart's machine**: a local Postgres already holds port 5432. The Compose `db` service now publishes `127.0.0.1:5433` (overridable with `DB_PORT`), and `web` binds to `127.0.0.1` only.
