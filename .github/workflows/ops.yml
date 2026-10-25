@@ -1,0 +1,73 @@
+name: ops
+
+# Reusable: allowlisted operations on a project's deployment. There is no free-form
+# command input anywhere; add an operation here, reviewed, if one is missing.
+#   restart       restart the project's web container
+#   prune-images  remove Docker images that no container uses (server-wide)
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label for all jobs
+        type: string
+        default: ubuntu-latest
+      action:
+        description: restart or prune-images
+        type: string
+        required: true
+      host:
+        description: VPS address
+        type: string
+        required: true
+      known_hosts:
+        description: SSH known_hosts line(s) for the VPS (ssh-keyscan output)
+        type: string
+        required: true
+    secrets:
+      DEPLOY_SSH_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  ops:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      ACTION: ${{ inputs.action }}
+      REMOTE: deploy@${{ inputs.host }}
+    steps:
+      - name: Check the action is allowed
+        run: |
+          case "$ACTION" in
+            restart | prune-images) ;;
+            *) echo "::error::Unknown action '$ACTION'; allowed: restart, prune-images"; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ inputs.known_hosts }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" >~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+      - name: Run ${{ inputs.action }}
+        run: |
+          project="$(sed -n 's/^name: *//p' docker-compose.prod.yml)"
+          case "$ACTION" in
+            restart)
+              # $project expands here, on the runner.
+              # shellcheck disable=SC2029
+              ssh "$REMOTE" "cd /srv/$project && docker compose -f docker-compose.prod.yml restart web && docker compose -f docker-compose.prod.yml ps"
+              ;;
+            prune-images)
+              ssh "$REMOTE" 'df -h / | tail -1; docker image prune -af; df -h / | tail -1'
+              ;;
+          esac

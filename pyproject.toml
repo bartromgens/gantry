@@ -25,14 +25,14 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["E501"]  # the formatter handles line length
 
 [tool.ruff.lint.isort]
-known-first-party = ["check"]
+known-first-party = ["check", "telemetry"]
 
 [tool.mypy]
 strict = true
-files = ["conformance"]
-mypy_path = "conformance"
+files = ["conformance", "scripts/telemetry", "server/telemetry"]
+mypy_path = "conformance:scripts/telemetry"
 explicit_package_bases = true
 
 [tool.pytest.ini_options]
-testpaths = ["conformance/tests"]
-pythonpath = ["conformance"]
+testpaths = ["conformance/tests", "scripts/telemetry/tests"]
+pythonpath = ["conformance", "scripts/telemetry"]
