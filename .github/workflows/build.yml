@@ -76,7 +76,9 @@ jobs:
           context: .
           target: frontend-dist
           outputs: type=local,dest=frontend-dist
+          # BuildKit parses every FROM line, even for one target, so it needs both versions.
           build-args: |
+            PYTHON_VERSION=${{ steps.meta.outputs.python }}
             NODE_VERSION=${{ steps.meta.outputs.node }}
           cache-from: type=gha
       - name: Create the Sentry release and upload source maps
