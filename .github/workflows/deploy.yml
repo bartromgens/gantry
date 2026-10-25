@@ -30,7 +30,7 @@ on:
     secrets:
       DEPLOY_SSH_KEY:
         required: true
-      DATABASE_URL:
+      POSTGRES_PASSWORD:
         required: true
       DJANGO_SECRET_KEY:
         required: true
@@ -82,7 +82,7 @@ jobs:
 
       - name: Copy configuration to the VPS
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SMOKE_USER: ${{ secrets.SMOKE_USER }}
@@ -93,7 +93,8 @@ jobs:
           # Secrets travel over stdin, never on a command line.
           {
             echo "GIT_SHA=$GITHUB_SHA"
-            echo "DATABASE_URL=$DATABASE_URL"
+            echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
+            echo "DATABASE_URL=postgres://app:$POSTGRES_PASSWORD@db:5432/app"
             echo "DJANGO_SECRET_KEY=$DJANGO_SECRET_KEY"
             echo "ALLOWED_HOSTS=$DOMAIN"
             echo "SENTRY_DSN=$SENTRY_DSN"
@@ -114,7 +115,8 @@ jobs:
           cd "/srv/$1"
           compose="docker compose -f docker-compose.prod.yml"
           $compose pull
-          # Migrations run before the new version starts; if they fail, the old one keeps serving.
+          # Migrations run before the new version starts (Compose starts db first, through
+          # depends_on); if they fail, the old version keeps serving.
           $compose run --rm -T web python manage.py migrate --noinput
           # The smoke tests log in with this account (SMOKE_USER is username:password).
           $compose run --rm -T web python manage.py shell <<'PYTHON'

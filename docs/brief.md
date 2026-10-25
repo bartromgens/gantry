@@ -44,7 +44,7 @@ These choices are settled. Build on them as stated.
 | Automation | GitHub Actions, GitHub-hosted runners by default | Optional self-hosted runner on a separate VPS later; never on the production VPS |
 | Backend | Python, Django, Django REST Framework | Dependencies managed with uv |
 | Frontend | Angular with Angular Material, latest stable at project creation | Standalone components, signals, built-in control flow |
-| Database | PostgreSQL, one shared instance, one database and role per project | No PostGIS by default; the `postgis/postgis` image is a drop-in swap later |
+| Database | PostgreSQL, one container per project, in the project's `docker-compose.prod.yml` | Each project picks its own version; no PostGIS by default, the `postgis/postgis` image is a drop-in swap per project |
 | Containers | Docker images built in Actions, pushed to GHCR | Images tagged with the commit SHA |
 | Deploys | Docker Compose over SSH, with one shared Caddy for TLS and routing | Per-project subdomains |
 | Python quality | Ruff (lint and format), mypy with django-stubs and djangorestframework-stubs | mypy in strict mode |
@@ -79,7 +79,7 @@ The gantry repo holds everything shared; each project repo holds its own code pl
 **Where things run**
 
 - GitHub-hosted runners: all CI, builds, agent runs and deploys. Later, CI and e2e may move to a self-hosted runner on a separate VPS (see Central workflows).
-- VPS: Caddy, app containers, the shared Postgres instance, the backup job.
+- VPS: the shared Caddy, each project's app and Postgres containers, the backup job.
 - Sentry: error tracking, releases, Seer root cause analysis.
 - Agents never hold the deploy SSH key. Only the deploy and ops workflows do.
 
@@ -119,7 +119,6 @@ gantry/
   server/
     cloud-init.yml         # or an Ansible playbook: provisions the VPS
     caddy/                 # shared Caddy, imports each project's Caddyfile
-    postgres/              # shared Postgres config, per-project DB/role creation
     backup/                # nightly pg_dump to off-box storage, restore script
   scenarios/               # deliberate failure scenarios and expected outcomes
   evals/
@@ -354,9 +353,9 @@ The VPS is provisioned entirely from `server/`, so it can be rebuilt from scratc
 
 - **Provisioning:** cloud-init or an Ansible playbook installs Docker, creates the deploy user, applies the server baseline from the Security section, and installs the Docker Compose plugin.
 - **Proxy:** one Caddy container, run with Docker Compose from `server/caddy/`, imports `/srv/caddy/sites/*.Caddyfile`, terminates TLS with Let's Encrypt and routes by hostname to project containers on the `gantry` network. Wildcard DNS for the sandbox domain points at the test VPS.
-- **Postgres:** one shared instance, run with Docker Compose from `server/postgres/`, on the shared `gantry` Docker network that project containers join. A script in `server/postgres/` creates a database and role per project with a generated password and stores the resulting `DATABASE_URL` as a secret in the project repo with `gh secret set`.
+- **Postgres:** one container per project, defined in the project's `docker-compose.prod.yml` with a named volume, on the project's own network only. Its password is the project's `POSTGRES_PASSWORD` secret; the deploy builds `DATABASE_URL` from it.
 - **Migrations:** run in a one-off container before the new version starts (see deploy.yml), never in the container's startup command.
-- **Backups:** a nightly `pg_dump` per database to off-box object storage, with 14 days of retention. `server/backup/restore.sh` restores one database; test it in phase 4.
+- **Backups:** a nightly `pg_dump` of every container labelled `gantry.backup: postgres` to off-box object storage, with 14 days of retention. `server/backup/restore.sh` restores one database; test it in phase 4.
 - **Logs:** Docker's log rotation enabled so logs cannot fill the disk.
 
 ## Testing gantry itself

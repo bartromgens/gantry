@@ -72,9 +72,9 @@ E1 is **checked**: every *settings* name appears in `settings.py`.
 
 | ID | Requirement | |
 | --- | --- | --- |
-| P1 | `docker-compose.prod.yml` sets the Compose project `name` (the deploy uses it as the project name, as in `/srv/<name>`) and has one service, `web`, with image `ghcr.io/<owner>/<project>:${GIT_SHA}`, `env_file: .env`, and the external network `gantry`. Postgres and Caddy are shared and run from gantry's `server/`. | checked |
+| P1 | `docker-compose.prod.yml` sets the Compose project `name` (the deploy uses it as the project name, as in `/srv/<name>`) and has two services. `web`: image `ghcr.io/<owner>/<project>:${GIT_SHA}`, `env_file: .env`, and the external network `gantry`, so the shared Caddy can reach it. `db`: the project's own Postgres (`postgres` or `postgis/postgis` image) with a named volume, the `gantry.backup: postgres` label, and only the project's default network, never `gantry`. Its password comes from `POSTGRES_PASSWORD` in `.env`. | checked |
 | P2 | The `Caddyfile` holds one site block for the project's domain that reverse-proxies to the project's container on port 8000. | checked (exists), reviewed (content) |
-| P3 | Secrets reach the server only as `/srv/<project>/.env`, written by the deploy workflow. No secrets in the repository. | reviewed |
+| P3 | Secrets reach the server only as `/srv/<project>/.env`, written by the deploy workflow, which also builds `DATABASE_URL` from `POSTGRES_PASSWORD`. No secrets in the repository. | reviewed |
 
 ## Tests
 

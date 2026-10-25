@@ -17,7 +17,8 @@
 #     sudo password, so a run can never lock you out
 #
 # Note: Docker publishes container ports past UFW. Only Caddy publishes ports (80, 443);
-# Postgres and the apps stay on the internal `gantry` network.
+# The apps stay on the internal `gantry` network, and each project's Postgres on its own
+# project network.
 
 set -euo pipefail
 

@@ -1,7 +1,7 @@
 # Thin caller: build and deploy live in gantry. Renovate bumps the gantry SHA.
 #
 # Repository variables: DEPLOY_HOST, DEPLOY_KNOWN_HOSTS (ssh-keyscan output for the host).
-# Secrets: DEPLOY_SSH_KEY, DATABASE_URL, DJANGO_SECRET_KEY, SENTRY_DSN,
+# Secrets: DEPLOY_SSH_KEY, POSTGRES_PASSWORD, DJANGO_SECRET_KEY, SENTRY_DSN,
 # SENTRY_AUTH_TOKEN, SMOKE_USER (username:password).
 name: deploy
 
@@ -37,7 +37,7 @@ jobs:
       known_hosts: ${{ vars.DEPLOY_KNOWN_HOSTS }}
     secrets:
       DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
       DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY }}
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
