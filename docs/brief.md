@@ -404,7 +404,7 @@ Work through these in order; each phase ends with a PR and a short note in `docs
 | --- | --- | --- |
 | 1. Skeleton | Gantry repo layout, `contract.md`, `spec.md`, AGENTS.md template, `conformance/check.py` with tests, `self-ci.yml`, pre-commit, Renovate config | Gantry's own CI is green: actionlint, shellcheck, Ruff, conformance tests |
 | 2. Canary | Generate `gantry-canary` from `spec.md` with Bart watching; fix gaps in the spec, not only in the output | Conformance passes; `make check`, `test` and `e2e` pass locally |
-| 3. Pipeline | Test VPS provisioned from `server/`; `ci`, `build`, `deploy` workflows; Sentry wired up; each workflow also runnable via `workflow_dispatch` | A commit to the canary's `main` reaches production and passes smoke tests with no manual steps; the VPS can be rebuilt from scratch |
+| 3. Pipeline | Test VPS provisioned from `server/`; `ci`, `build`, `deploy` workflows; Sentry wired up; each workflow also runnable via `workflow_dispatch` | A commit to the canary's `main` reaches production and passes smoke tests with no manual steps; the VPS can be rebuilt from scratch (rebuild test deferred by Bart, see `docs/log.md`) |
 | 4. Break it | Phase 4 scenarios; `ops.yml`; `telemetry.yml`; backups and restore | Every phase 4 scenario produces its expected outcome; a restore of the canary database succeeds |
 | 5. Agent | `agent.yml`, label gate, limits, `review.yml`, `merge.yml`, policy check, merge-gate App, Seer setup; phase 5 scenarios; eval tickets | All eval tickets run; results recorded; every phase 5 scenario produces its expected outcome |
 | 6. Reproducibility | Generate two or three fresh projects from `spec.md` | Each passes conformance; differences recorded, and any that touch the contract fixed in the spec |
