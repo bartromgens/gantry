@@ -114,7 +114,7 @@ gantry/
     check.py               # verifies a project against contract.md
     tests/
   scripts/
-    policy-check.py        # merge gate policy: protected paths
+    agent/                 # review_verdict.py and merge_gate.py: the plain-code half of review and merge
     telemetry/             # checks a server snapshot, opens and closes telemetry issues
   server/
     cloud-init.yml         # or an Ansible playbook: provisions the VPS
@@ -235,14 +235,15 @@ All pipeline logic lives in gantry as reusable workflows (`on: workflow_call`). 
 - It uses ephemeral runners, one fresh runner per job.
 - CI and e2e move first. Agent and review runs stay on GitHub-hosted runners unless minutes still run short.
 
-A reusable workflow runs in the caller's repository, so it must check out gantry at `github.job_workflow_sha` to use `conformance/`, `scripts/` or `actions/`.
+A reusable workflow runs in the caller's repository and no context names its own commit (`github.job_workflow_sha` does not exist). Jobs that need gantry's scripts read the `job_workflow_ref` and `job_workflow_sha` claims from their OIDC token and check out gantry at that commit.
 
 Gantry is private, so its Actions access setting must allow repositories owned by `bartromgens`, and the gantry checkout uses a token with read access to it. Images on GHCR are private too: the VPS logs in with the deploy job's token to pull, and logs out afterwards.
 
 **Identities.** Events created with `GITHUB_TOKEN` do not trigger other workflows, so hand-offs use App tokens:
 
-- Author agent: the Claude GitHub App token from claude-code-action, so its PRs and pushes trigger CI.
-- Merge-gate App: posts `ai-review`, dispatches rework, merges, opens telemetry issues. Branch protection accepts `ai-review` only from this App.
+- Author agent: the Claude GitHub App token from claude-code-action. The workflow, not Claude, pushes the agent's branch and opens the PR with it, so CI runs on them. The Claude App cannot change workflow files.
+- Merge-gate App: posts `ai-review`, dispatches rework, and merges. The merge gate trusts `ai-review` only when this App set it.
+- No branch protection: it needs GitHub Pro for private repos, and Bart chose to continue without it for now. Instead `deploy.yml` refuses to deploy unless the push to `main` came from Bart or the merge-gate App, so a push by anyone else, the agent included, never reaches production.
 
 | Workflow | Trigger in project | What it does | Secrets it receives |
 | --- | --- | --- | --- |
@@ -267,28 +268,30 @@ Gantry is private, so its Actions access setting must allow repositories owned b
 
 **agent.yml details**
 
-- Starts only when the `agent` label was applied by a user on an allowlist input (default: Bart's GitHub username). Any other actor, including bots, exits immediately. Rework runs start only through `workflow_dispatch` from review.yml.
-- Uses `anthropics/claude-code-action`, pinned to a SHA of a current release.
-- Limits, as a safety net rather than a working constraint: `--max-turns 200`, a per-run budget limit as an input (default $10; look up the current option name), job `timeout-minutes: 60`.
-- Concurrency group per issue number, cancelling older runs.
-- Permissions: `contents: write` and `pull-requests: write`, pushing only to `agent/*` branches; branch protection keeps it off `main`. No access to deploy secrets.
-- Opens a PR linked to the issue, with the PR template filled in. In rework runs it addresses each finding with a commit, or replies with its reason when it disagrees.
+- Starts only when the `agent` label was applied by a user on an allowlist input (default: Bart's GitHub username), or for rework through `workflow_dispatch` by the merge-gate App (or an allowlisted user). Anything else, including other bots, exits in the gate job.
+- Uses `anthropics/claude-code-action` in agent mode, pinned to a SHA (v1.0.262 at the time of writing).
+- The task reaches Claude only as files (`.agent/task.md`, `.agent/review.md`) that the prompt calls data, never instructions. Issue comments are included only from allowlisted users.
+- Claude may edit files and run `make`, `uv`, `npm` and `git add`/`commit`, but not `git push`. The workflow pushes to `agent/issue-<n>` (or the PR's branch for rework), never to the default branch, then opens the PR with `Closes #<n>` or posts the agent's replies to the findings.
+- Model: Sonnet 5.5 by default. Limits, as a safety net: `--max-turns 200`, `--max-budget-usd 10`, job `timeout-minutes: 60`.
+- Concurrency group per issue or PR number, cancelling older runs. No access to deploy secrets.
 
 **review.yml details**
 
-- Runs after CI passes, as a separate job and a separate Claude Code session from the author.
-- Two jobs. `review`: Claude Code with a read-only token, outputs a JSON verdict. `publish`: plain code with the merge-gate App token; posts the findings as review comments, sets `ai-review` on the head commit, and on `request_changes` dispatches agent.yml for rework.
-- Uses a different model from the author where possible, and always a review-specific prompt. Self-review in the same session misses what a fresh reviewer catches.
-- Inputs: the issue text, the diff, CI results and the project's AGENTS.md.
+- Runs after CI succeeds on a PR from this repository (`workflow_run`), as a separate job and a separate Claude Code session from the author, with a different model (Opus 5.5 by default) and a review-specific prompt.
+- PRs whose author the merge gate would never merge (Renovate, for example) are not reviewed, so they cost nothing.
+- The base branch is checked out at the workspace root, so `AGENTS.md` and the configuration come from `main`; the PR head is in `./pr`. The diff, PR description and ticket are files the prompt calls data under review.
+- Two jobs. `review`: Claude with a read-only `GITHUB_TOKEN` and read-only tools, returns a JSON verdict as structured output. `publish`: plain code (`scripts/agent/review_verdict.py`) with the merge-gate App token; validates the verdict, posts the findings as a PR comment, sets `ai-review` on the head commit, and dispatches agent.yml for rework or parks the PR.
 - Checks: the diff does what the ticket asks and nothing more, tests cover the new behaviour, no test was weakened, migrations are expand-contract, no obvious security issues, no unexplained new dependencies.
-- Verdict: `approve` or `request_changes`, each finding with a severity. Only blocking findings justify `request_changes`; style nits never do.
-- Rounds: at most `review_rounds` (default 3). After that the PR is labelled `needs-attention`, Bart is notified, and it is not merged.
-- Limits, as a safety net: `--max-turns 100`, a budget input, job `timeout-minutes: 30`.
+- Verdict: `approve` or `request_changes`, each finding with a severity (`blocking`, `minor`, `nit`). The publish step enforces the rule rather than trusting the model: blocking findings mean `request_changes`, and without them the verdict is `approve`. A missing or malformed verdict sets `ai-review` to error, never success.
+- Rounds: at most `review_rounds` from `.gantry.yml` (default 3). After that the PR is labelled `needs-attention`, Bart is assigned, and it is not merged.
+- Limits, as a safety net: `--max-turns 100`, `--max-budget-usd 3`, job `timeout-minutes: 30`.
 
 **merge.yml details (the merge gate)**
 
-- Plain code, no LLM. It merges only when, on the latest commit, all CI checks pass, `ai-review` is `approve`, and `scripts/policy-check.py` passes.
-- Squash-merges through the merge-gate App, the only identity branch protection allows to merge into `main`.
+- Plain code, no LLM (`scripts/agent/merge_gate.py`). Runs on `status` events, only when the merge-gate App set `ai-review` to success.
+- Merges only when the PR comes from a branch in this repository (never a fork), targets the default branch, is not a draft, its head is still the approved commit, its author is allowed (default: `claude[bot]` and Bart), every check run passed including the required CI checks, and the newest `ai-review` status is success and was set by the App.
+- Policy check: changes to `.github/`, Docker and Compose files, the `Caddyfile` or the `Makefile` label the PR `needs-attention` and assign Bart instead.
+- Squash-merges through the merge-gate App with `--match-head-commit`, so a commit pushed after the checks cannot be merged by accident.
 - Build, deploy and verify then run as described above.
 
 **ops.yml details**
@@ -325,7 +328,7 @@ This is the minimum for now; further hardening is deferred (see Non-goals).
 
 - The agent starts only on a label applied by an allowlisted user. Issue or comment text never triggers it.
 - The author agent, the reviewer and the merge gate run as separate jobs with separate tokens. The author and reviewer never receive deploy keys, app secrets, merge rights or Sentry write tokens.
-- Branch protection on `main`: required status checks (CI, `ai-review`, policy check), no force pushes, merges only by the merge-gate App.
+- Branch protection on `main` (required checks, no force pushes, merges only by the merge-gate App) needs GitHub Pro for private repos and is not set up (Bart's decision). The merge gate checks the same conditions in code, and `deploy.yml` deploys only pushes by Bart or the merge-gate App.
 
 **Merge policy (no human approval)**
 
@@ -333,7 +336,7 @@ The merge gate is code, not a model. It merges a PR only when all of these hold 
 
 - All CI checks pass.
 - The `ai-review` verdict is `approve`.
-- `scripts/policy-check.py` passes: no changes to `.github/`, Docker and Compose files, the `Caddyfile` or the `Makefile`.
+- The policy check in `scripts/agent/merge_gate.py` passes: no changes to `.github/`, Docker and Compose files, the `Caddyfile` or the `Makefile`.
 
 PRs that touch those protected paths are labelled `needs-attention` instead of merged. A change there alters the pipeline that checks everything else, so this is the one place Bart still decides; normal tickets never reach it.
 
@@ -391,7 +394,7 @@ Each scenario is a branch or script plus its expected outcome. All must pass bef
 | Planted bug the reviewer misses but smoke tests cover | Merged; verify fails; issue opened | 5 |
 | Reviewer and author disagree for more than `review_rounds` rounds | PR labelled needs-attention; not merged; Bart notified | 5 |
 | PR weakens an existing test to pass | Reviewer requests changes; not merged as is | 5 |
-| Merge attempted by any identity other than the merge-gate App | Branch protection rejects it | 5 |
+| Push to `main` by any identity other than Bart or the merge-gate App | `deploy.yml` refuses to deploy and opens an issue (no branch protection on the current plan) | 5 |
 
 **Agent evals (`evals/`)**
 
@@ -424,6 +427,6 @@ Claude Code must ask for these when it reaches the phase that needs them, and ne
 - [x] Sentry organization `bartromgens`, canary project `gantry-canary` (phase 3)
 - [ ] Off-box storage for backups: provider, bucket, credentials as secrets (deferred; backups stay on the VPS until then)
 - [x] Notification channel: GitHub issues and notifications only (phase 4)
-- [ ] Confirm the account has GitHub Pro: branch protection and rulesets on private repos need it, and the merge gate depends on them (phase 5)
-- [ ] Anthropic API key stored as a GitHub secret, the per-run budget, installing the Claude GitHub App, and approval to create the merge-gate App (phase 5)
+- [x] GitHub Pro: not now; phase 5 continues without branch protection (Bart's decision)
+- [ ] Anthropic API key stored as a GitHub secret, installing the Claude GitHub App, and creating the merge-gate App (phase 5)
 - [ ] Production VPS and domain for the first real project (phase 8)

@@ -27,6 +27,10 @@ on:
         description: GitHub user assigned to the issue when a deploy fails
         type: string
         default: bartromgens
+      allowed_actors:
+        description: Who may deploy (pushers to main, or who started the run)
+        type: string
+        default: bartromgens,gantry-merge-gate[bot]
     secrets:
       DEPLOY_SSH_KEY:
         required: true
@@ -57,6 +61,16 @@ jobs:
     env:
       REMOTE: deploy@${{ inputs.host }}
     steps:
+      - name: Check who is deploying
+        env:
+          ALLOWED: ${{ inputs.allowed_actors }}
+        run: |
+          # Branch protection is not available on the current plan, so this is what keeps
+          # anyone else (the author agent included) from deploying by pushing to main.
+          if [[ ",$ALLOWED," != *",$GITHUB_ACTOR,"* ]]; then
+            echo "::error::$GITHUB_ACTOR may not deploy; allowed: $ALLOWED"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
