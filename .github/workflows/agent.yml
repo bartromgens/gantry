@@ -267,9 +267,11 @@ jobs:
           if [[ "$(git rev-parse HEAD)" == "$(cat "$RUNNER_TEMP/start-sha")" ]]; then
             echo "::error::the agent made no commits"; exit 1
           fi
-          git fetch -q origin "$BRANCH" || { echo "::error::the agent did not push $BRANCH"; exit 1; }
-          if [[ "$(git rev-parse "origin/$BRANCH")" != "$(git rev-parse HEAD)" ]]; then
-            echo "::error::origin/$BRANCH is not the agent's last commit; unpushed or uncommitted work"
+          # Ask the API: the checkout keeps no git credentials, so `git fetch` would fail.
+          remote="$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .commit.sha 2>/dev/null || true)"
+          if [[ -z "$remote" ]]; then echo "::error::the agent did not push $BRANCH"; exit 1; fi
+          if [[ "$remote" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::$BRANCH is at ${remote::7}, not the agent's last commit; unpushed or uncommitted work"
             git status --short; exit 1
           fi
           if [[ "$MODE" == implement ]]; then
