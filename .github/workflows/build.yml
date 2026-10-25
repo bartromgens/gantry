@@ -88,5 +88,7 @@ jobs:
           SENTRY_PROJECT: ${{ steps.meta.outputs.sentry_project }}
         run: |
           npx -y "$SENTRY_CLI" releases new "$GITHUB_SHA"
+          # Sentry matches source maps by a literal "~/" URL prefix, so the tilde must not expand.
+          # shellcheck disable=SC2088
           npx -y "$SENTRY_CLI" sourcemaps upload --release "$GITHUB_SHA" --url-prefix '~/' frontend-dist
           npx -y "$SENTRY_CLI" releases finalize "$GITHUB_SHA"

@@ -87,10 +87,13 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SMOKE_USER: ${{ secrets.SMOKE_USER }}
         run: |
+          # $PROJECT is meant to expand here, on the runner, before the command goes to the VPS.
+          # shellcheck disable=SC2029
           ssh "$REMOTE" "mkdir -p /srv/$PROJECT"
           scp -q docker-compose.prod.yml "$REMOTE:/srv/$PROJECT/docker-compose.prod.yml"
           scp -q Caddyfile "$REMOTE:/srv/caddy/sites/$PROJECT.Caddyfile"
-          # Secrets travel over stdin, never on a command line.
+          # Secrets travel over stdin, never on a command line. $PROJECT expands on the runner.
+          # shellcheck disable=SC2029
           {
             echo "GIT_SHA=$GITHUB_SHA"
             echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
