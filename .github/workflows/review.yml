@@ -117,7 +117,8 @@ jobs:
             echo "The PR links no issue; review it against its own description." >.review/issue.md
           fi
           base="$(gh pr view "$PR" --json baseRefName --jq .baseRefName)"
-          git -C pr fetch -q origin "$base"
+          # The checkout with fetch-depth 0 already has every branch as origin/<name>; a
+          # fetch would fail here, since the checkout keeps no git credentials.
           git -C pr diff "origin/$base...$SHA" >.review/diff.patch
           wc -l .review/*
 
@@ -215,6 +216,7 @@ jobs:
       - name: Checkout the base branch for .gantry.yml
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          token: ${{ steps.app.outputs.token }} # this job's own token has no repo access
           path: project
           persist-credentials: false
       - name: Publish the verdict
