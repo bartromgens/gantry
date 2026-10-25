@@ -1,51 +1,12 @@
----
-name: Django Angular Web App
-overview: Scaffold a full-stack web application that satisfies the gantry contract, with a Django + DRF backend, an Angular + Angular Material frontend, Playwright e2e tests, and one container image deployed with Docker Compose behind a shared Caddy.
-todos:
-  - id: root-files
-    content: Create .gitignore, .dockerignore, MIT LICENSE, README.md, .python-version
-    status: pending
-  - id: django-scaffold
-    content: uv project in backend/, Django project config/ and app api/, dependencies
-    status: pending
-  - id: django-settings
-    content: Environment-driven settings.py with settings_local.py override; settings_local.py.example
-    status: pending
-  - id: django-api
-    content: /healthz middleware, /api/config/ endpoint, OpenAPI schema, SPA fallback view
-    status: pending
-  - id: angular-scaffold
-    content: Scaffold Angular into frontend/ with SCSS and no SSR; frontend/.nvmrc
-    status: pending
-  - id: angular-material
-    content: Add Angular Material, app shell with toolbar, sidenav and home page
-    status: pending
-  - id: angular-api
-    content: Proxy config, generated API client, Sentry, CSRF config
-    status: pending
-  - id: e2e
-    content: Playwright project in e2e/ with a @smoke test
-    status: pending
-  - id: quality
-    content: Ruff, mypy strict, pytest, Prettier, angular-eslint, Makefile targets from the contract
-    status: pending
-  - id: containers
-    content: Dockerfile (combined image), docker-compose.yml, docker-compose.prod.yml, Caddyfile
-    status: pending
-  - id: gantry-files
-    content: AGENTS.md, CLAUDE.md symlink, PR template, caller workflows, .gantry.yml, .gantry-version, renovate.json
-    status: pending
-  - id: git-init
-    content: Initialize git, run the conformance check, initial commit
-    status: pending
-isProject: false
----
+# Gantry project spec
 
-# Project Web Application
+How an agent creates a new gantry project: a Django + DRF backend, an Angular + Angular Material frontend, Playwright e2e tests, and one container image deployed with Docker Compose behind a shared Caddy.
 
-This plan creates a new project that satisfies gantry's `contract.md`. It is the source for gantry's `spec.md`. Where this plan and the contract disagree, the contract wins.
+The project must satisfy [contract.md](contract.md). Where this spec and the contract disagree, the contract wins. This spec describes intent and conventions; it leaves versions to the official generators.
 
-Ask Bart for these before starting: project name, subdomain, GitHub owner, Sentry project slug, and whether a frontend is needed. Without a frontend, skip section 3 and the frontend stages of the Dockerfile.
+Ask Bart for these before starting: project name, subdomain, Sentry project slug, and whether a frontend is needed. The GitHub owner is `bartromgens`. Without a frontend, set `frontend: false` in `.gantry.yml` and skip section 3 and the frontend stages of the Dockerfile.
+
+Work through the sections in order, committing after each.
 
 ## Project Structure
 
@@ -438,7 +399,7 @@ Copy from gantry's `templates/`:
 - `AGENTS.md`, plus `ln -s AGENTS.md CLAUDE.md`.
 - `.github/pull_request_template.md`.
 - The caller workflows into `.github/workflows/`, each referencing gantry by commit SHA.
-- `.gantry.yml` with `review_rounds`, `diff_coverage`, `sentry_project`, `domain` and `smoke_user`.
+- `.gantry.yml` with `review_rounds`, `diff_coverage`, `frontend`, `sentry_project`, `domain` and `smoke_user` (see contract item G1).
 - `.gantry-version` set to the latest change instruction number (`0000` before any exist).
 - `renovate.json` extending gantry's shared config.
 
@@ -456,4 +417,8 @@ npm --prefix frontend start        # http://localhost:4200, proxies /api to Djan
 
 ## 9. Git init and done
 
-Initialize git at the root and make the initial commit. The project is done when gantry's conformance check passes and `make check`, `make test` and `make e2e` pass locally.
+Initialize git at the root and make the initial commit. The project is done when the conformance check passes and `make check`, `make test` and `make e2e` pass locally:
+
+```bash
+uv run --project <gantry> python <gantry>/conformance/check.py .
+```
