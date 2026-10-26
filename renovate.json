@@ -2,10 +2,27 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Renovate config for gantry, also used by projects as the preset github>bartromgens/gantry:renovate",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
+  "minimumReleaseAge": "3 days",
   "pre-commit": {
     "enabled": true
   },
   "lockFileMaintenance": {
     "enabled": true
-  }
+  },
+  "packageRules": [
+    {
+      "description": "The merge gate merges these by itself once CI is green (scripts/agent/merge_gate.py)",
+      "matchUpdateTypes": ["patch", "minor", "digest", "pin", "pinDigest", "lockFileMaintenance"],
+      "addLabels": ["update-low-risk"]
+    },
+    {
+      "description": "A major, or a 0.x minor, which may break: always a person",
+      "matchUpdateTypes": ["major"],
+      "addLabels": ["update-risky"]
+    },
+    {
+      "matchCurrentVersion": "/^v?0\\./",
+      "addLabels": ["update-risky"]
+    }
+  ]
 }
