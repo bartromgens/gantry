@@ -1,7 +1,9 @@
 import json
+import re
 import subprocess
 import urllib.error
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -209,9 +211,149 @@ def test_missing_sentry_project_needs_a_team(
 def test_main_reports_errors_without_a_traceback(
     github: FakeGitHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert new_project.main(["demo"], env={}) == 1
+    assert new_project.main(["setup", "demo"], env={}) == 1
     assert "error: DEPLOY_HOST is not set" in capsys.readouterr().err
 
 
 def test_main_succeeds(github: FakeGitHub) -> None:
-    assert new_project.main(["demo"], env=ENV) == 0
+    assert new_project.main(["setup", "demo"], env=ENV) == 0
+
+
+class FakeFirstPush:
+    """Stands in for git, uv and gh for `push`; every check passes until a test breaks one."""
+
+    def __init__(self) -> None:
+        self.branch = "main"
+        self.dirty = ""
+        self.origin: str | None = None
+        self.conformance = ""  # failure output; empty when the check passes
+        self.repo_exists = True
+        self.missing: set[str] = set()
+        self.has_commits = False
+        self.access_level = "user"
+        self.pushed: list[str] = []
+
+    def run(
+        self, args: Sequence[str], stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        def done(
+            returncode: int = 0, stdout: str = "", stderr: str = ""
+        ) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(args, returncode, stdout, stderr)
+
+        match list(args):
+            case ["git", "-C", _, "rev-parse", "--abbrev-ref", "HEAD"]:
+                return done(stdout=self.branch + "\n")
+            case ["git", "-C", _, "status", "--porcelain"]:
+                return done(stdout=self.dirty)
+            case ["git", "-C", _, "remote", "get-url", "origin"]:
+                return done(0, self.origin) if self.origin else done(2)
+            case ["git", "-C", _, "remote", "add", "origin", url]:
+                self.origin = url
+            case ["git", "-C", _, "push", "-u", "origin", "main"]:
+                self.pushed.append(self.origin or "")
+            case ["uv", "run", "--project", _, "python", _, _]:
+                return done(1 if self.conformance else 0, self.conformance)
+            case ["gh", "repo", "view", _]:
+                return done(0 if self.repo_exists else 1)
+            case ["gh", kind, "list", "--repo", _, "--json", "name"]:
+                names = (
+                    new_project.EXPECTED_SECRETS
+                    if kind == "secret"
+                    else new_project.EXPECTED_VARIABLES
+                )
+                present = [{"name": n} for n in names if n not in self.missing]
+                return done(stdout=json.dumps(present))
+            case ["gh", "api", "repos/bartromgens/demo/commits?per_page=1"]:
+                if self.has_commits:
+                    return done(stdout="[]")
+                return done(1, stderr="gh: Git Repository is empty. (HTTP 409)")
+            case ["gh", "variable", "get", "DEPLOY_HOST", "--repo", _]:
+                return done(stdout="203.0.113.1\n")
+            case ["gh", "api", "repos/bartromgens/gantry/actions/permissions/access"]:
+                return done(stdout=json.dumps({"access_level": self.access_level}))
+            case _:
+                raise AssertionError(f"unexpected command {args}")
+        return done()
+
+
+DNS = {
+    "demo.sandbox.example": {"203.0.113.1"},
+    "wrong.example": {"198.51.100.7"},
+    "203.0.113.1": {"203.0.113.1"},
+}
+
+
+@pytest.fixture
+def first_push(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[FakeFirstPush, Path]:
+    fake = FakeFirstPush()
+    monkeypatch.setattr(new_project, "run", fake.run)
+    monkeypatch.setattr(new_project, "resolve", lambda host: DNS.get(host, set()))
+    project_dir = tmp_path / "demo"
+    project_dir.mkdir()
+    (project_dir / ".gantry.yml").write_text("review_rounds: 3\ndomain: demo.sandbox.example\n")
+    return fake, project_dir
+
+
+def test_push_adds_the_remote_and_pushes_when_everything_is_ready(
+    first_push: tuple[FakeFirstPush, Path],
+) -> None:
+    fake, project_dir = first_push
+    new_project.push(project_dir, dry_run=False)
+    assert fake.pushed == ["git@github.com:bartromgens/demo.git"]
+
+
+def test_push_keeps_a_matching_remote(first_push: tuple[FakeFirstPush, Path]) -> None:
+    fake, project_dir = first_push
+    fake.origin = "https://github.com/bartromgens/demo.git\n"
+    new_project.push(project_dir, dry_run=False)
+    assert len(fake.pushed) == 1
+
+
+def test_push_dry_run_checks_but_does_not_push(first_push: tuple[FakeFirstPush, Path]) -> None:
+    fake, project_dir = first_push
+    new_project.push(project_dir, dry_run=True)
+    assert fake.pushed == []
+    assert fake.origin is None
+
+
+@pytest.mark.parametrize(
+    ("breaks", "message"),
+    [
+        (lambda f, d: setattr(f, "branch", "work"), "branch is work"),
+        (lambda f, d: setattr(f, "dirty", " M a.py\n"), "uncommitted changes"),
+        (lambda f, d: setattr(f, "origin", "git@github.com:someone/else.git"), "someone/else"),
+        (lambda f, d: setattr(f, "conformance", "FAIL L5: Makefile missing\n"), "FAIL L5"),
+        (lambda f, d: setattr(f, "repo_exists", False), "run `new_project.py setup` first"),
+        (lambda f, d: setattr(f, "missing", {"SENTRY_DSN"}), "no secret SENTRY_DSN"),
+        (lambda f, d: setattr(f, "has_commits", True), "already has commits"),
+        (lambda f, d: setattr(f, "access_level", "none"), "Actions > Access"),
+        (
+            lambda f, d: (d / ".gantry.yml").write_text("domain: other.example\n"),
+            "other.example does not resolve",
+        ),
+        (
+            lambda f, d: (d / ".gantry.yml").write_text("domain: wrong.example\n"),
+            "not to 203.0.113.1",
+        ),
+        (lambda f, d: (d / ".gantry.yml").write_text("review_rounds: 3\n"), "no domain"),
+    ],
+)
+def test_push_refuses_when_a_check_fails(
+    first_push: tuple[FakeFirstPush, Path], breaks: Any, message: str
+) -> None:
+    fake, project_dir = first_push
+    breaks(fake, project_dir)
+    with pytest.raises(SetupError, match=re.escape(message)):
+        new_project.push(project_dir, dry_run=False)
+    assert fake.pushed == []
+
+
+def test_push_reports_every_problem_at_once(first_push: tuple[FakeFirstPush, Path]) -> None:
+    fake, project_dir = first_push
+    fake.dirty = " M a.py\n"
+    fake.access_level = "none"
+    with pytest.raises(SetupError) as error:
+        new_project.push(project_dir, dry_run=False)
+    assert "uncommitted changes" in str(error.value)
+    assert "Actions > Access" in str(error.value)
