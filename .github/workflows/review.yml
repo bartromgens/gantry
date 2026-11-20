@@ -10,6 +10,12 @@ name: review
 # A Renovate PR is not reviewed by a model; a third job, `renovate`, classifies it in
 # plain code (scripts/agent/renovate_risk.py) and sets `renovate-low-risk` for the
 # merge gate when it is a low-risk update.
+# Two more jobs keep agent PRs moving (scripts/agent/repair.py), both bounded by
+# `max_repairs` attempts per PR, after which the PR is parked as needs-attention:
+#   repair     CI failed on an agent PR: ask the author agent to fix it, with the failing
+#              logs as its task.
+#   conflicts  runs on a push to the default branch (the caller must trigger on `push`):
+#              asks the agent to merge main into any agent PR that no longer merges cleanly.
 # The base branch is checked out at the workspace root (so AGENTS.md and the review
 # configuration come from main) and the PR head in ./pr, as the action's security
 # guidance recommends for workflow_run.
@@ -53,6 +59,14 @@ on:
         description: GitHub user assigned when a PR is parked as needs-attention
         type: string
         default: bartromgens
+      repair_authors:
+        description: PR authors whose failing or conflicting PRs the author agent repairs
+        type: string
+        default: claude[bot]
+      max_repairs:
+        description: Repair attempts per PR before it is parked as needs-attention
+        type: string
+        default: "2"
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         description: Claude subscription token from `claude setup-token` (used when set)
@@ -293,3 +307,109 @@ jobs:
           SHA: ${{ needs.review.outputs.sha }}
         run: |
           python3 .gantry/scripts/agent/renovate_risk.py --repo "$GITHUB_REPOSITORY" --pr "$PR" --sha "$SHA"
+
+  repair:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.pull_requests[0] != null
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    permissions:
+      id-token: write # to read this workflow's own gantry commit from the OIDC claims
+      actions: read # the failed jobs' logs, read with this workflow's own token
+    steps:
+      - name: Find this workflow's gantry commit
+        id: self
+        run: |
+          # A reusable workflow cannot see its own commit in any context; the OIDC token's
+          # job_workflow_ref and job_workflow_sha claims name it. The token is not printed.
+          token="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=gantry-self" | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])')"
+          python3 - "$token" >>"$GITHUB_OUTPUT" <<'PY'
+          import base64, json, sys
+          payload = sys.argv[1].split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          print("repository=" + claims["job_workflow_ref"].split("/.github/")[0])
+          print("sha=" + claims["job_workflow_sha"])
+          PY
+      - name: Get a merge-gate App token
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ inputs.merge_gate_client_id }}
+          private-key: ${{ secrets.MERGE_GATE_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }},gantry
+      - name: Checkout gantry's scripts at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          path: .gantry
+          persist-credentials: false
+      - name: Repair or park the PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_LOGS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          APP_BOT: ${{ inputs.merge_gate_app }}[bot]
+          AUTHORS: ${{ inputs.repair_authors }}
+          MAX: ${{ inputs.max_repairs }}
+          NOTIFY: ${{ inputs.notify }}
+        run: |
+          python3 .gantry/scripts/agent/repair.py ci --repo "$GITHUB_REPOSITORY" --pr "$PR" \
+            --sha "$SHA" --run-id "$RUN_ID" --app-login "$APP_BOT" --authors "$AUTHORS" \
+            --max-repairs "$MAX" --notify "$NOTIFY"
+
+  conflicts:
+    if: github.event_name == 'push'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    permissions:
+      id-token: write # to read this workflow's own gantry commit from the OIDC claims
+    steps:
+      - name: Find this workflow's gantry commit
+        id: self
+        run: |
+          # A reusable workflow cannot see its own commit in any context; the OIDC token's
+          # job_workflow_ref and job_workflow_sha claims name it. The token is not printed.
+          token="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=gantry-self" | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])')"
+          python3 - "$token" >>"$GITHUB_OUTPUT" <<'PY'
+          import base64, json, sys
+          payload = sys.argv[1].split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          print("repository=" + claims["job_workflow_ref"].split("/.github/")[0])
+          print("sha=" + claims["job_workflow_sha"])
+          PY
+      - name: Get a merge-gate App token
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ inputs.merge_gate_client_id }}
+          private-key: ${{ secrets.MERGE_GATE_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }},gantry
+      - name: Checkout gantry's scripts at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.self.outputs.repository }}
+          ref: ${{ steps.self.outputs.sha }}
+          token: ${{ steps.app.outputs.token }}
+          path: .gantry
+          persist-credentials: false
+      - name: Ask the agent to fix PRs that no longer merge
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_BOT: ${{ inputs.merge_gate_app }}[bot]
+          AUTHORS: ${{ inputs.repair_authors }}
+          MAX: ${{ inputs.max_repairs }}
+          NOTIFY: ${{ inputs.notify }}
+        run: |
+          python3 .gantry/scripts/agent/repair.py conflicts --repo "$GITHUB_REPOSITORY" \
+            --app-login "$APP_BOT" --authors "$AUTHORS" --max-repairs "$MAX" --notify "$NOTIFY"
