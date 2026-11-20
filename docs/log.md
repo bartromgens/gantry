@@ -174,3 +174,11 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Permissions:** `Bash(gh issue create:*)`, in implement mode only. No labels are added to the issue; an `agent` label from the agent's token would not start a run anyway, since the gate only accepts allowlisted users as the sender.
 - **Checked:** the rendered prompt has every placeholder substituted (assignee `bartromgens`, issue number, branch); actionlint and all 214 tests pass.
 - **Not checked:** a live run, and whether the agent's judgement of "what needs a person" is good. Rework and repair runs do not create issues; a new manual step found late has to be raised by the reviewer.
+
+## 2026-11-20 — Denied tool calls are named, and the agent may `git rm` and `git mv`
+
+- **Symptom (spitsrit issue #21, "Create a new favicon and remove the current one"):** the agent run ended with "the agent made no commits". The action log only said `permission_denials_count: 8` after 17 turns, never which calls were refused, so the cause could not be read from the run.
+- **Most likely cause (not proven):** the allowlist has no way to delete or move a tracked file, and the ticket asked to remove one. `git rm` and `git mv` are now allowed, as ordinary git operations in the checkout.
+- **Diagnostics:** a step after the agent reads the action's saved execution file and lists the refused calls (tool name, plus the command or file path, cut to 120 characters; file contents are never printed). They go into a warning in the log and into the "run failed" comment on the issue, so the next refusal names itself and the allowlist can be fixed from facts.
+- **Checked:** the parser on a synthetic execution file (duplicates collapsed, file contents not printed, missing file harmless); actionlint and all 214 tests pass.
+- **Not checked:** the real shape of `claude-execution-output.json`; the parser searches it for any `permission_denials` list, which the action's summary line suggests exists. If it prints nothing on the next failure, look at the file's shape first.
