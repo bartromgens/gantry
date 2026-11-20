@@ -11,6 +11,10 @@ Only rules you cannot discover from the repository. Lint, format and type rules 
 - One concern per PR. Split large work into sequential PRs where it splits cleanly.
 - Do only what the ticket asks. Never modify `.github/`, Docker and Compose files, the `Caddyfile` or the `Makefile` unless the ticket asks for it; the merge gate parks PRs that touch them.
 
+## Manual steps
+
+- When the change needs something done outside the repository (a secret or environment variable, third-party setup, DNS, an App to install), open a GitHub issue titled `Manual step needed: ...` with the exact steps and say what stays broken until they are done, and link it in the PR. Environment variables go in the `PROJECT_ENV` secret, one `NAME=value` line each. Never put a value in the issue or the PR.
+
 ## Tests
 
 - Every ticket includes tests for the new behaviour.
