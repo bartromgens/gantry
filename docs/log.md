@@ -137,3 +137,10 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Why:** the author agent starts when an allowed user labels an issue `agent`, but a new repo has no such label, and neither the script nor the spec created it. Found on spitsrit, where the label was created by hand.
 - **Change:** `setup` runs `gh label create agent --force` right after the repo exists, so it also fixes existing repos when re-run. Listed in spec.md's repository setup.
 - **Checked:** two new tests (new repo, existing repo); 189 tests, ruff and mypy pass. A dry run only logs the step.
+
+## 2026-11-20 — Renovate PRs in subdirectories were never classified low risk
+
+- **Symptom:** spitsrit's four Renovate PRs were green and labelled `update-low-risk`, but none merged. `renovate_risk.py` printed "it changes files beyond dependency manifests: frontend/package-lock.json" and set no status.
+- **Cause:** `RENOVATE_FILES` was matched against the full path (`fnmatch("frontend/package-lock.json", "package-lock.json")` is false), so only manifests at the repository root counted. Gantry projects keep them in `backend/`, `frontend/` and `e2e/`, so no project's Renovate PR could ever qualify. The canary's open Renovate PRs show the same.
+- **Fix:** match the file name, in any directory. A directory called `package.json` does not make the files inside it dependency files; the test covers that.
+- **Checked:** new tests for nested manifests and the directory trick; all tests, ruff and mypy pass. Not yet seen merging a real PR.
