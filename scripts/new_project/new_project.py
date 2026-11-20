@@ -1,21 +1,29 @@
-"""Set up the GitHub repository and Sentry project for a new gantry project.
+"""Set up the GitHub repository and Sentry project for a new gantry project, and push it.
 
-Usage: python3 scripts/new_project/new_project.py [--dry-run] [--sentry-team <team>]
-                                                  <project> [<sentry-slug>]
+Usage: python3 scripts/new_project/new_project.py setup [--dry-run] [--sentry-team <team>]
+                                                        <project> [<sentry-slug>]
+       python3 scripts/new_project/new_project.py push [--dry-run] <project-dir>
 
-Creates the private repo, generates the per-project secrets, copies the shared ones,
-sets the repository variables, and checks that every name the callers need exists.
+`setup` creates the private repo, generates the per-project secrets, copies the shared
+ones, sets the repository variables, and checks that every name the callers need exists.
 Secret values only travel through stdin into `gh secret set`; they are never printed
 or written to disk. Idempotent: re-run it to fill in what is missing. It never
 overwrites POSTGRES_PASSWORD, DJANGO_SECRET_KEY or SMOKE_USER, because changing them on
 a live project breaks it.
+
+`push` makes the first push of a project built from spec.md, which deploys it. It first
+checks everything that deploy needs, reports every problem at once, and pushes nothing
+unless all pass: a clean `main`, the conformance check, the repo's secrets and
+variables, an empty repo, DNS for the domain in .gantry.yml pointing at DEPLOY_HOST,
+and gantry's Actions access setting. The repo name is the directory name. It needs no
+shared values from the environment.
 
 Shared values come from the environment only. Keep them in one LastPass Secure Note
 (KEY=value lines, multi-line keys in single quotes) and load it without it touching
 the disk:
 
     (set -a; source <(lpass show --notes gantry/shared-env); set +a
-     python3 scripts/new_project/new_project.py [--dry-run] <project>)
+     python3 scripts/new_project/new_project.py setup [--dry-run] <project>)
 
     DEPLOY_HOST              VPS address
     DEPLOY_SSH_KEY           the private gantry-deploy key (the key text, multi-line)
@@ -41,15 +49,18 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 OWNER = "bartromgens"
+GANTRY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SENTRY_URL = "https://sentry.io"
 
 REQUIRED_ENV = (
@@ -80,6 +91,7 @@ EXPECTED_VARIABLES = ("DEPLOY_HOST", "DEPLOY_KNOWN_HOSTS", "MERGE_GATE_CLIENT_ID
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
+DOMAIN = re.compile(r"^domain:\s*[\"']?([^\s\"']+)", re.MULTILINE)
 
 
 class SetupError(Exception):
@@ -150,6 +162,13 @@ def check_config(config: Config, project: str, slug: str, team: str | None) -> N
 def gh_names(repo: str, kind: str) -> set[str]:
     output = run_ok(["gh", kind, "list", "--repo", repo, "--json", "name"])
     return {item["name"] for item in json.loads(output)}
+
+
+def missing_names(repo: str) -> list[str]:
+    secrets_ = gh_names(repo, "secret")
+    variables = gh_names(repo, "variable")
+    missing = [f"secret {n}" for n in EXPECTED_SECRETS if n not in secrets_]
+    return missing + [f"variable {n}" for n in EXPECTED_VARIABLES if n not in variables]
 
 
 def set_secret(repo: str, name: str, value: str) -> None:
@@ -248,22 +267,124 @@ def setup(config: Config, project: str, slug: str, team: str | None, dry_run: bo
         log("dry run done; nothing was changed")
         return
 
-    missing = [f"secret {n}" for n in EXPECTED_SECRETS if n not in gh_names(repo, "secret")]
-    missing += [f"variable {n}" for n in EXPECTED_VARIABLES if n not in gh_names(repo, "variable")]
+    missing = missing_names(repo)
     if missing:
         raise SetupError(f"the repository is incomplete, missing: {', '.join(missing)}")
     log(f"{repo} is ready. Still manual: install the merge-gate, Claude and Renovate Apps on it,")
     log("DNS if the domain is not under the sandbox wildcard, and Seer in Sentry.")
+    log("Next: build the project from spec.md, then run `new_project.py push <project-dir>`.")
+
+
+def resolve(host: str) -> set[str]:
+    try:
+        return {str(info[4][0]) for info in socket.getaddrinfo(host, 443)}
+    except socket.gaierror:
+        return set()
+
+
+def remote_matches(url: str, repo: str) -> bool:
+    url = url.strip().removesuffix(".git")
+    return url in (f"git@github.com:{repo}", f"https://github.com/{repo}")
+
+
+def push_problems(project_dir: Path, repo: str) -> list[str]:
+    """Everything the first deploy needs that can be checked; empty when ready."""
+    problems = []
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return run(["git", "-C", str(project_dir), *args])
+
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    if branch.returncode != 0:
+        problems.append(f"{project_dir} is not a git repository with a commit")
+    elif branch.stdout.strip() != "main":
+        problems.append(f"the current branch is {branch.stdout.strip()}, not main")
+    elif git("status", "--porcelain").stdout.strip():
+        problems.append("the working tree has uncommitted changes")
+    origin = git("remote", "get-url", "origin")
+    if origin.returncode == 0 and not remote_matches(origin.stdout, repo):
+        problems.append(f"remote origin is {origin.stdout.strip()}, not {repo}")
+
+    check = GANTRY_ROOT / "conformance" / "check.py"
+    conformance = run(
+        ["uv", "run", "--project", str(GANTRY_ROOT), "python", str(check), str(project_dir)]
+    )
+    if conformance.returncode != 0:
+        failures = (conformance.stdout + conformance.stderr).strip().splitlines()
+        problems.append("the conformance check fails:\n    " + "\n    ".join(failures))
+
+    if run(["gh", "repo", "view", repo]).returncode != 0:
+        return [*problems, f"repo {repo} does not exist; run `new_project.py setup` first"]
+    problems += [
+        f"the repo has no {name}; re-run `new_project.py setup`" for name in missing_names(repo)
+    ]
+    commits = run(["gh", "api", f"repos/{repo}/commits?per_page=1"])
+    if commits.returncode == 0:
+        problems.append(f"{repo} already has commits; this command only makes the first push")
+    elif "empty" not in commits.stderr.lower():
+        problems.append(f"could not read the commits of {repo}: {commits.stderr.strip()}")
+
+    gantry_yml = project_dir / ".gantry.yml"
+    match = DOMAIN.search(gantry_yml.read_text()) if gantry_yml.is_file() else None
+    host = run(["gh", "variable", "get", "DEPLOY_HOST", "--repo", repo]).stdout.strip()
+    if match is None:
+        problems.append("no domain in .gantry.yml")
+    elif host:
+        domain = match.group(1)
+        addresses = resolve(domain)
+        if not addresses:
+            problems.append(f"{domain} does not resolve; add its DNS record")
+        elif not addresses & resolve(host):
+            problems.append(f"{domain} resolves to {', '.join(sorted(addresses))}, not to {host}")
+
+    access = run(["gh", "api", f"repos/{OWNER}/gantry/actions/permissions/access"])
+    level = json.loads(access.stdout).get("access_level") if access.returncode == 0 else None
+    if level != "user":
+        problems.append(
+            "gantry's Settings > Actions > Access must allow repositories owned by "
+            f"{OWNER} (it is {level or 'unknown'}), or the callers cannot use its workflows"
+        )
+    return problems
+
+
+def push(project_dir: Path, dry_run: bool) -> None:
+    project_dir = project_dir.resolve()
+    project = project_dir.name
+    if not NAME.fullmatch(project):
+        raise SetupError("the directory name is the project name and must be a valid one")
+    repo = f"{OWNER}/{project}"
+    problems = push_problems(project_dir, repo)
+    if problems:
+        raise SetupError("not pushing:\n  - " + "\n  - ".join(problems))
+    if dry_run:
+        log(f"[dry run] all checks pass; would push main to {repo}, which deploys it")
+        return
+    if run(["git", "-C", str(project_dir), "remote", "get-url", "origin"]).returncode != 0:
+        run_ok(
+            ["git", "-C", str(project_dir), "remote", "add", "origin", f"git@github.com:{repo}.git"]
+        )
+    run_ok(["git", "-C", str(project_dir), "push", "-u", "origin", "main"])
+    log(f"pushed main to {repo}; the deploy runs at https://github.com/{repo}/actions")
+    log("Still manual, if not done: install the merge-gate, Claude and Renovate Apps on it,")
+    log("and enable Seer for the Sentry project.")
 
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
-    parser.add_argument("project")
-    parser.add_argument("sentry_slug", nargs="?")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--sentry-team")
+    commands = parser.add_subparsers(dest="command", required=True)
+    setup_parser = commands.add_parser("setup", help="create the repo, secrets and Sentry project")
+    setup_parser.add_argument("project")
+    setup_parser.add_argument("sentry_slug", nargs="?")
+    setup_parser.add_argument("--dry-run", action="store_true")
+    setup_parser.add_argument("--sentry-team")
+    push_parser = commands.add_parser("push", help="check everything, then make the first push")
+    push_parser.add_argument("project_dir", type=Path)
+    push_parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "push":
+            push(args.project_dir, args.dry_run)
+            return 0
         config = Config(os.environ if env is None else env)
         setup(
             config, args.project, args.sentry_slug or args.project, args.sentry_team, args.dry_run
