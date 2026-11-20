@@ -166,3 +166,11 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Checked:** unit tests for the decision (first failure, budget, forged comments, skipped PRs, not-pushed-yet, parking only once), the log trimming, the comment format, and the conflict scan against a fake `gh`; actionlint and all 214 tests pass.
 - **Not checked:** a live run. In particular that the merge-gate App may read PRs and dispatch the agent for repairs (it already does both for reviews), and that the agent resolves a real conflict well.
 - **Not done:** telling a flaky CI run (a network blip) from a real failure. A repair attempt is spent on both; a plain re-run of the failed jobs first would save the attempt.
+
+## 2026-11-20 — The author agent opens an issue for manual steps
+
+- **Why (Bart):** the Google login PR on spitsrit was merged and deployed, but the button never appeared, because it needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in production and nobody was told. The agent had built the flow so that it hides itself when unconfigured, which is sensible, but silent.
+- **Change:** the implement prompt has a step before the PR: work out what a person must still do outside the repository (a secret or variable, third-party setup, DNS, an App to install, data), and if there is anything, create one issue "Manual step needed: ..." assigned to the first allowed user, with exact steps and what stays broken until they are done. The PR description has a new "Manual steps" section that links the issue or says `None`. The prompt tells the agent how variables reach production (`PROJECT_ENV`, whose `gh secret set` replaces the whole value) and never to write a value into the issue or the PR. The same rule is in `templates/AGENTS.md`; the PR template has the new section.
+- **Permissions:** `Bash(gh issue create:*)`, in implement mode only. No labels are added to the issue; an `agent` label from the agent's token would not start a run anyway, since the gate only accepts allowlisted users as the sender.
+- **Checked:** the rendered prompt has every placeholder substituted (assignee `bartromgens`, issue number, branch); actionlint and all 214 tests pass.
+- **Not checked:** a live run, and whether the agent's judgement of "what needs a person" is good. Rework and repair runs do not create issues; a new manual step found late has to be raised by the reviewer.

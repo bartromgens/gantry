@@ -237,14 +237,26 @@ jobs:
              `makemigrations` again on the merged branch. Never use `makemigrations --merge`.
           4. Run `make fix`, then `make check` and `make test`, and fix every failure.
           5. Commit in small steps with clear messages (git add, git commit).
-          6. Write the PR description to .agent/pr.md, following
-             .github/pull_request_template.md, and end it with the line `Closes #@NUMBER@`.
-          7. Push, with exactly: git push origin HEAD:@BRANCH@
+          6. Work out what a person must still do outside this repository for the change to
+             work in production: a secret or environment variable (its name only, never a
+             value), an account or console setup at a third party, a DNS record, an App to
+             install, data to load. Leave out whatever the pipeline does by itself. Variables
+             reach production through the `PROJECT_ENV` secret (one `NAME=value` line per
+             variable); `gh secret set PROJECT_ENV` replaces the whole value, so say that the
+             existing lines must be kept. If there is anything, write numbered steps to
+             .agent/manual-steps.md (exact names, URLs and settings, and what happens until it
+             is done, for example that a button stays hidden) and create one issue with
+             `gh issue create --title "Manual step needed: <what>" --body-file .agent/manual-steps.md --assignee @OWNER@`.
+             Add no labels to it.
+          7. Write the PR description to .agent/pr.md, following
+             .github/pull_request_template.md. Under "Manual steps" link the issue from step 6
+             as `#<number>`, or write `None`. End it with the line `Closes #@NUMBER@`.
+          8. Push, with exactly: git push origin HEAD:@BRANCH@
              Never push to any other branch.
-          8. Open the PR, with exactly:
+          9. Open the PR, with exactly:
              gh pr create --base @DEFAULT@ --head @BRANCH@ --title "<title>" --body-file .agent/pr.md
              where <title> is imperative and under 70 characters.
-          9. Finish with the structured output: `title` and `body`, the same as the PR's.
+          10. Finish with the structured output: `title` and `body`, the same as the PR's.
           EOF
             elif head -n1 .agent/review.md | grep -q '^<!-- gantry-repair'; then
               cat <<'EOF'
@@ -300,7 +312,7 @@ jobs:
           EOF
             fi
             echo "PROMPT_END"
-          } | sed -e "s|@BRANCH@|$BRANCH|g" -e "s|@NUMBER@|$NUMBER|g" -e "s|@DEFAULT@|$default|g" >>"$GITHUB_OUTPUT"
+          } | sed -e "s|@BRANCH@|$BRANCH|g" -e "s|@NUMBER@|$NUMBER|g" -e "s|@DEFAULT@|$default|g" -e "s|@OWNER@|${ALLOWED%%,*}|g" >>"$GITHUB_OUTPUT"
 
       # The action revokes its Claude App token when it finishes, so Claude pushes and
       # opens the PR itself, during the run. The steps after it only check the result.
@@ -316,7 +328,7 @@ jobs:
             --model ${{ inputs.model }}
             --max-turns ${{ inputs.max_turns }}
             ${{ inputs.max_budget_usd && format('--max-budget-usd {0}', inputs.max_budget_usd) || '' }}
-            --allowedTools "Edit,Write,Read,Glob,Grep,Bash(make:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git push origin HEAD:${{ steps.branch.outputs.name }}),Bash(uv:*),Bash(npm:*),Bash(npx:*),Bash(cd:*),Bash(ls:*)${{ needs.gate.outputs.mode == 'implement' && ',Bash(gh pr create:*)' || '' }}"
+            --allowedTools "Edit,Write,Read,Glob,Grep,Bash(make:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git push origin HEAD:${{ steps.branch.outputs.name }}),Bash(uv:*),Bash(npm:*),Bash(npx:*),Bash(cd:*),Bash(ls:*)${{ needs.gate.outputs.mode == 'implement' && ',Bash(gh pr create:*),Bash(gh issue create:*)' || '' }}"
             --json-schema '{"type":"object","properties":{"title":{"type":"string"},"body":{"type":"string"},"responses":{"type":"array","items":{"type":"object","properties":{"finding":{"type":"string"},"action":{"type":"string","enum":["fixed","declined"]},"reason":{"type":"string"}},"required":["finding","action","reason"]}}},"required":["body"]}'
 
       - name: Check the result
