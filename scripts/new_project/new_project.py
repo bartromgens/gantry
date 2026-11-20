@@ -4,8 +4,9 @@ Usage: python3 scripts/new_project/new_project.py setup [--dry-run] [--sentry-te
                                                         <project> [<sentry-slug>]
        python3 scripts/new_project/new_project.py push [--dry-run] <project-dir>
 
-`setup` creates the private repo, generates the per-project secrets, copies the shared
-ones, sets the repository variables, and checks that every name the callers need exists.
+`setup` creates the private repo and its `agent` label (the label that starts the author
+agent), generates the per-project secrets, copies the shared ones, sets the repository
+variables, and checks that every name the callers need exists.
 Secret values only travel through stdin into `gh secret set`; they are never printed
 or written to disk. Idempotent: re-run it to fill in what is missing. It never
 overwrites POSTGRES_PASSWORD, DJANGO_SECRET_KEY or SMOKE_USER, because changing them on
@@ -62,6 +63,7 @@ from typing import Any
 OWNER = "bartromgens"
 GANTRY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SENTRY_URL = "https://sentry.io"
+AGENT_LABEL = ("agent", "5319e7", "Start the Claude Code author agent on this issue")
 
 REQUIRED_ENV = (
     "DEPLOY_HOST",
@@ -226,6 +228,14 @@ def setup(config: Config, project: str, slug: str, team: str | None, dry_run: bo
     else:
         run_ok(["gh", "repo", "create", repo, "--private"])
         log(f"created private repo {repo}")
+
+    # Labelling an issue `agent` starts the author agent, and GitHub only offers labels that
+    # exist. --force makes this safe to repeat.
+    label, color, description = AGENT_LABEL
+    if not dry_run:
+        run_ok(["gh", "label", "create", label, "--repo", repo, "--color", color,
+                "--description", description, "--force"])  # fmt: skip
+    log(f"{prefix}ensure label {label}")
 
     dsn = config.env.get("SENTRY_DSN", "").strip()
     if not dsn:

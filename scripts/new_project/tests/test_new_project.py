@@ -30,6 +30,7 @@ class FakeGitHub:
         self.secrets = dict(secrets or {})
         self.variables: dict[str, str] = {}
         self.created: list[str] = []
+        self.labels: list[str] = []
         self.drop: set[str] = set()  # names to silently not store, to test the final check
 
     def run(
@@ -44,6 +45,9 @@ class FakeGitHub:
             case ["gh", "repo", "create", repo, "--private"]:
                 self.repo_exists = True
                 self.created.append(repo)
+            case ["gh", "label", "create", name, "--repo", _, *rest]:
+                assert "--force" in rest  # so that re-running setup does not fail
+                self.labels.append(name)
             case ["gh", "secret", "set", name, "--repo", _]:
                 assert stdin is not None
                 if name not in self.drop:
@@ -85,6 +89,17 @@ def test_creates_repo_variables_and_secrets(github: FakeGitHub) -> None:
         "MERGE_GATE_CLIENT_ID": "Iv23li",
     }
     assert set(github.secrets) == set(new_project.EXPECTED_SECRETS)
+
+
+def test_creates_the_agent_label(github: FakeGitHub) -> None:
+    setup()
+    assert github.labels == ["agent"]
+
+
+def test_the_agent_label_is_ensured_on_an_existing_repo(github: FakeGitHub) -> None:
+    github.repo_exists = True
+    setup()
+    assert github.labels == ["agent"]
 
 
 def test_secret_values_carry_no_trailing_whitespace(github: FakeGitHub) -> None:
