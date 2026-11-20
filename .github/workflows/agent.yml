@@ -328,8 +328,45 @@ jobs:
             --model ${{ inputs.model }}
             --max-turns ${{ inputs.max_turns }}
             ${{ inputs.max_budget_usd && format('--max-budget-usd {0}', inputs.max_budget_usd) || '' }}
-            --allowedTools "Edit,Write,Read,Glob,Grep,Bash(make:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git push origin HEAD:${{ steps.branch.outputs.name }}),Bash(uv:*),Bash(npm:*),Bash(npx:*),Bash(cd:*),Bash(ls:*)${{ needs.gate.outputs.mode == 'implement' && ',Bash(gh pr create:*),Bash(gh issue create:*)' || '' }}"
+            --allowedTools "Edit,Write,Read,Glob,Grep,Bash(make:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git fetch:*),Bash(git merge:*),Bash(git push origin HEAD:${{ steps.branch.outputs.name }}),Bash(uv:*),Bash(npm:*),Bash(npx:*),Bash(cd:*),Bash(ls:*)${{ needs.gate.outputs.mode == 'implement' && ',Bash(gh pr create:*),Bash(gh issue create:*)' || '' }}"
             --json-schema '{"type":"object","properties":{"title":{"type":"string"},"body":{"type":"string"},"responses":{"type":"array","items":{"type":"object","properties":{"finding":{"type":"string"},"action":{"type":"string","enum":["fixed","declined"]},"reason":{"type":"string"}},"required":["finding","action","reason"]}}},"required":["body"]}'
+
+      - name: List the tool calls that were denied
+        if: always() && steps.claude.conclusion != 'skipped'
+        run: |
+          # The action only logs how many calls the allowlist refused. Name them, so a run
+          # that ends without commits can be understood without reading the whole transcript.
+          python3 - "$RUNNER_TEMP/claude-execution-output.json" >"$RUNNER_TEMP/denials.md" <<'PY' || true
+          import json, sys
+
+          def denials(node):
+              if isinstance(node, dict):
+                  found = node.get("permission_denials")
+                  if isinstance(found, list):
+                      yield from found
+                  for value in node.values():
+                      yield from denials(value)
+              elif isinstance(node, list):
+                  for item in node:
+                      yield from denials(item)
+
+          try:
+              data = json.load(open(sys.argv[1]))
+          except (OSError, ValueError):
+              sys.exit(0)
+          seen = []
+          for d in denials(data):
+              args = d.get("tool_input") or {}
+              what = args.get("command") or args.get("file_path") or args.get("pattern") or ""
+              line = f"- `{d.get('tool_name', '?')}`" + (f": `{str(what)[:120]}`" if what else "")
+              if line not in seen:
+                  seen.append(line)
+          if seen:
+              print("The allowlist refused these tool calls:\n\n" + "\n".join(seen))
+          PY
+          if [[ -s "$RUNNER_TEMP/denials.md" ]]; then
+            { echo "::warning::the agent was denied some tool calls"; cat "$RUNNER_TEMP/denials.md"; } >&2
+          fi
 
       - name: Check the result
         env:
@@ -368,4 +405,6 @@ jobs:
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh issue comment "$NUMBER" --body "The author agent's run failed: $RUN_URL"
+          body="The author agent's run failed: $RUN_URL"
+          if [[ -s "$RUNNER_TEMP/denials.md" ]]; then body+=$'\n\n'"$(cat "$RUNNER_TEMP/denials.md")"; fi
+          gh issue comment "$NUMBER" --body "$body"
