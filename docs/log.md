@@ -120,3 +120,14 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Limits:** one line per variable (no multi-line values); a value containing `$` needs single quotes, because Compose interpolates `env_file` values.
 - **Rollout:** projects pick it up by bumping their gantry SHA and adding `PROJECT_ENV: ${{ secrets.PROJECT_ENV }}` to their deploy caller.
 - **Checked:** pre-commit (actionlint, shellcheck) and the conformance tests pass; the filter ran locally on valid, reserved, malformed and empty input. Not yet run in a real deploy.
+
+## 2026-11-20 — The merge gate lets pure gantry bumps through
+
+- **Why (Bart's decision):** every gantry bump touches `.github/`, so the gate parked all of them as `needs-attention`. In gantry-canary nine Renovate PRs sat open for weeks and the callers drifted onto different gantry commits.
+- **The exception is narrow and checked by code.** For a Renovate PR (same-repo branch, author `renovate[bot]`) a changed file is exempt from the protected-path rule only if it is `.github/workflows/<name>.yml`, modified in place, and every changed line is a `uses: bartromgens/gantry/.github/workflows/<x>.yml@<40-hex> # main` line whose counterpart differs only in the SHA (same indent, same workflow, same repo). A new line, a new secret, another action or any other edit parks the PR as before.
+- **The new SHA must be on gantry's `main`.** GitHub resolves fork commits by SHA in the parent repo's network, so a SHA alone proves nothing; the gate asks `compare/main...<sha>` and wants `behind` or `identical`.
+- **Everything else still applies:** the Renovate low-risk label and status, green CI (the bump PR's CI runs the new gantry version), no changes requested, `--match-head-commit`. `renovate_risk.py` uses the same classification.
+- **Rollout is automatic for the gate itself**, but a project only gets it when its own pin reaches a gantry commit that has this change, which is one bump PR to merge by hand.
+- **Still with a person:** a bump that also changes a caller file (such as adding `PROJECT_ENV`), and any change to a non-gantry action, Dockerfile, Compose file, Caddyfile or Makefile.
+- **The risk Bart accepted:** a merged bump deploys, and gantry's workflows run with the project's secrets. Safety now rests on gantry's own review and `main` history, not on a second look in each project.
+- **Checked:** 22 new unit tests (accepted pins, rejected look-alikes and edits, off-main SHAs, mixed PRs); a real canary diff (PR #35, six files) classifies as a pure bump, and a nonexistent SHA is refused. Not yet run in a live merge.
