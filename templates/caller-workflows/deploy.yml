@@ -3,6 +3,8 @@
 # Repository variables: DEPLOY_HOST, DEPLOY_KNOWN_HOSTS (ssh-keyscan output for the host).
 # Secrets: DEPLOY_SSH_KEY, POSTGRES_PASSWORD, DJANGO_SECRET_KEY, SENTRY_DSN,
 # SENTRY_AUTH_TOKEN, SMOKE_USER (username:password).
+# Optional secret: PROJECT_ENV, NAME=value lines for the app's own variables (API keys),
+# appended to the server's .env.
 name: deploy
 
 on:
@@ -42,3 +44,4 @@ jobs:
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
       SMOKE_USER: ${{ secrets.SMOKE_USER }}
+      PROJECT_ENV: ${{ secrets.PROJECT_ENV }}

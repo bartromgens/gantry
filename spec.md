@@ -454,7 +454,7 @@ networks:
     external: true
 ```
 
-deploy.yml copies this file to `/srv/<project-name>/` and the `Caddyfile` to `/srv/caddy/sites/<project-name>.Caddyfile` on the VPS, and writes `.env` there from GitHub secrets: `GIT_SHA`, `POSTGRES_PASSWORD`, `DATABASE_URL` (built from it: `postgres://app:<password>@db:5432/app`), `DJANGO_SECRET_KEY`, `ALLOWED_HOSTS`, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_PROJECT`, `SMOKE_USER`. It runs, in short (the smoke account is created or updated with `manage.py shell` after migrating):
+deploy.yml copies this file to `/srv/<project-name>/` and the `Caddyfile` to `/srv/caddy/sites/<project-name>.Caddyfile` on the VPS, and writes `.env` there from GitHub secrets: `GIT_SHA`, `POSTGRES_PASSWORD`, `DATABASE_URL` (built from it: `postgres://app:<password>@db:5432/app`), `DJANGO_SECRET_KEY`, `ALLOWED_HOSTS`, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_PROJECT`, `SMOKE_USER`, plus the lines of the optional `PROJECT_ENV` secret (`NAME=value`, one per line; for the app's own API keys; reserved names are dropped; put a value containing `$` in single quotes). It runs, in short (the smoke account is created or updated with `manage.py shell` after migrating):
 
 ```bash
 docker compose -f docker-compose.prod.yml pull
@@ -483,6 +483,7 @@ Copy from gantry's `templates/`:
 - `.github/pull_request_template.md`.
 - The caller workflows from `templates/caller-workflows/` into `.github/workflows/`, with `GANTRY_SHA` replaced by the gantry commit to use. Then set up the repository. `scripts/new_project/new_project.py setup <project>` does the repo, variables and secrets below and creates the Sentry project (see its header for the shared values it reads); the list is what it sets:
   - Variables: `DEPLOY_HOST` (the VPS address) and `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -t ed25519 <host>`).
+  - Optional secret `PROJECT_ENV`: `gh secret set PROJECT_ENV -R <owner>/<project>`, then paste `NAME=value` lines. Set it only when the app needs its own variables.
   - Secrets: `DEPLOY_SSH_KEY` (the private `gantry-deploy` key), `DJANGO_SECRET_KEY` (`openssl rand -hex 32`), `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`, `SMOKE_USER` (`smoke:<openssl rand -hex 16>`), and `POSTGRES_PASSWORD` (`openssl rand -hex 32`). Never change `POSTGRES_PASSWORD` afterwards without also changing it inside Postgres: the image only reads it when it creates the database.
 - `.gantry.yml` with `review_rounds`, `diff_coverage`, `frontend`, `sentry_project`, `domain` and `smoke_user` (see contract item G1).
 - `.gantry-version` set to the latest change instruction number (`0000` before any exist).
