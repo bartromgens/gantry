@@ -44,6 +44,12 @@ on:
         required: true
       SMOKE_USER:
         required: true
+      PROJECT_ENV:
+        description: >-
+          Optional extra environment for the app, as NAME=value lines (one line per
+          variable, no multi-line values), appended to the server's .env. Names the
+          contract reserves are dropped with a warning.
+        required: false
 
 permissions: {}
 
@@ -100,7 +106,28 @@ jobs:
           DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SMOKE_USER: ${{ secrets.SMOKE_USER }}
+          PROJECT_ENV: ${{ secrets.PROJECT_ENV }}
         run: |
+          # The project's own variables, checked before anything is sent. A line that is not
+          # NAME=value fails the deploy; the message names the line number, never its content.
+          project_env="$(printf '%s\n' "$PROJECT_ENV" | tr -d '\r' | awk '
+            BEGIN {
+              n = split("GIT_SHA POSTGRES_PASSWORD DATABASE_URL DJANGO_SECRET_KEY ALLOWED_HOSTS SENTRY_DSN SENTRY_ENVIRONMENT SENTRY_PROJECT SMOKE_USER", r, " ")
+              for (i = 1; i <= n; i++) reserved[r[i]] = 1
+            }
+            /^[ \t]*(#|$)/ { next }
+            /^[A-Za-z_][A-Za-z0-9_]*=/ {
+              name = substr($0, 1, index($0, "=") - 1)
+              if (name in reserved) {
+                printf "::warning::PROJECT_ENV line %d: %s is set by the deploy and was dropped\n", NR, name > "/dev/stderr"
+                next
+              }
+              print
+              next
+            }
+            { printf "::error::PROJECT_ENV line %d is not NAME=value\n", NR > "/dev/stderr"; bad = 1 }
+            END { exit bad }
+          ')"
           # $PROJECT is meant to expand here, on the runner, before the command goes to the VPS.
           # shellcheck disable=SC2029
           ssh "$REMOTE" "mkdir -p /srv/$PROJECT"
@@ -118,6 +145,7 @@ jobs:
             echo "SENTRY_ENVIRONMENT=production"
             echo "SENTRY_PROJECT=$SENTRY_PROJECT"
             echo "SMOKE_USER=$SMOKE_USER"
+            if [ -n "$project_env" ]; then printf '%s\n' "$project_env"; fi
           } | ssh "$REMOTE" "umask 077 && cat >/srv/$PROJECT/.env"
 
       - name: Migrate and start the new version

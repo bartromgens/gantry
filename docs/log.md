@@ -111,3 +111,12 @@ Running log of decisions and problems. Newest entries at the bottom.
 - `minimumReleaseAge: 3 days` in the shared preset, so a compromised release has time to be pulled before it is merged.
 - **Open:** a merged bump deploys automatically. Fine for the canary; for real projects consider a pause.
 - **Not yet run for real:** unit tests, mypy and actionlint pass; the first live Renovate PR will show whether the labels and the status arrive as expected. Projects pick this up by bumping their gantry SHA and keeping `renovate.json` on the shared preset.
+
+## 2026-11-20 — Projects can pass their own variables to the deploy (`PROJECT_ENV`)
+
+- **Why:** spitsrit needs an NS API key at runtime. `deploy.yml` names its secrets statically, so a project had no way to add one; a secret on the project's repo never reached the server's `.env`.
+- **One optional secret instead of named ones.** `PROJECT_ENV` holds `NAME=value` lines; `deploy.yml` appends them to `.env`. No gantry change per project or per key, and projects without it are unchanged.
+- **Filtered before anything is sent.** Names the deploy sets itself (`GIT_SHA`, `DATABASE_URL`, `POSTGRES_PASSWORD`, `DJANGO_SECRET_KEY`, `ALLOWED_HOSTS`, the Sentry names, `SMOKE_USER`) are dropped with a warning, so a project cannot override what the contract guarantees. A line that is not `NAME=value` fails the deploy, and the message names the line number, never its content.
+- **Limits:** one line per variable (no multi-line values); a value containing `$` needs single quotes, because Compose interpolates `env_file` values.
+- **Rollout:** projects pick it up by bumping their gantry SHA and adding `PROJECT_ENV: ${{ secrets.PROJECT_ENV }}` to their deploy caller.
+- **Checked:** pre-commit (actionlint, shellcheck) and the conformance tests pass; the filter ran locally on valid, reserved, malformed and empty input. Not yet run in a real deploy.
