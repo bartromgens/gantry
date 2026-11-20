@@ -153,3 +153,16 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Not checked:** that `git fetch` works inside the agent run. The checkout keeps no git credentials; the action sets up its own token for the push, and fetching should use it, but only a real agent run will show. The prompt tells the agent to say so in the PR description if the fetch fails.
 - **Does not reach existing projects by itself:** the prompts do, with a gantry bump. `AGENTS.md` and the Makefile are copies in each project (the Makefile is a protected path), so they need the new line added by hand.
 - **Still open:** when CI fails on an agent PR nothing dispatches a rework. A rework on CI failure would close that gap.
+
+## 2026-11-20 — Agent PRs that fail CI or stop merging are repaired, within a budget
+
+- **Why (Bart's request):** a red CI run on an agent PR ended the pipeline (the review only starts after green CI), and a PR with a textual merge conflict gets no CI at all. Both sat there until someone noticed, and nothing could retry them. First seen on spitsrit PR #19.
+- **Two triggers, one script (`scripts/agent/repair.py`, plain code):** `review.yml` gets a `repair` job (CI failed on a PR: `workflow_run` conclusion `failure`) and a `conflicts` job (a push to the default branch: look at every open agent PR for one that no longer merges). Both post a repair comment by the merge-gate App and dispatch the author agent. The agent reads that comment as its task, the same way it reads a review: the failing jobs and the end of their logs for a CI failure, a request to merge the default branch for a conflict.
+- **Bounded, with no state to lose:** every attempt is one comment starting with `<!-- gantry-repair`, and only comments by the App count, so nobody can forge or erase the count. After `max_repairs` attempts (default 2, per PR, never reset) the PR is labelled `needs-attention`, assigned to Bart and left alone. With the review's `review_rounds`, the whole loop is bounded however often CI fails or main moves.
+- **No restarts of a working agent:** a PR whose head has not moved since the last repair comment is skipped, so a push to main cannot cancel a repair in progress (the agent's concurrency group would).
+- **Only the agent's own PRs** (`repair_authors`, default `claude[bot]`): Renovate and human PRs are never touched.
+- **Untrusted text:** the log goes into the comment inside a code block and the prompt calls it data, like the review and the issue.
+- **Rollout:** the `repair` job needs only a gantry bump. The `conflicts` job also needs the new `push: branches: [main]` trigger in the project's `review.yml` caller (updated in the template), which is a protected path, so a person merges it.
+- **Checked:** unit tests for the decision (first failure, budget, forged comments, skipped PRs, not-pushed-yet, parking only once), the log trimming, the comment format, and the conflict scan against a fake `gh`; actionlint and all 214 tests pass.
+- **Not checked:** a live run. In particular that the merge-gate App may read PRs and dispatch the agent for repairs (it already does both for reviews), and that the agent resolves a real conflict well.
+- **Not done:** telling a flaky CI run (a network blip) from a real failure. A repair attempt is spent on both; a plain re-run of the failed jobs first would save the attempt.
