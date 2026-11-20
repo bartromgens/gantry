@@ -246,6 +246,23 @@ def test_renovate_may_only_change_dependency_files() -> None:
     assert any("app/views.py" in r for r in result)
 
 
+@pytest.mark.parametrize(
+    "files",
+    [
+        ["frontend/package.json", "frontend/package-lock.json"],
+        ["backend/pyproject.toml", "backend/uv.lock"],
+        ["e2e/package-lock.json", "backend/requirements-dev.txt"],
+    ],
+)
+def test_renovate_may_change_manifests_in_subdirectories(files: list[str]) -> None:
+    assert renovate_reasons(files=files) == []
+
+
+def test_a_manifest_name_in_a_directory_does_not_make_other_files_dependency_files() -> None:
+    result = renovate_reasons(files=["frontend/package.json/evil.py", "frontend/src/app/app.ts"])
+    assert any("frontend/package.json/evil.py" in r and "app.ts" in r for r in result)
+
+
 def test_renovate_needs_its_own_status_from_the_app() -> None:
     assert any("no renovate-low-risk status" in r for r in renovate_reasons(statuses=[]))
     assert any("no renovate-low-risk status" in r for r in renovate_reasons(statuses=STATUSES))

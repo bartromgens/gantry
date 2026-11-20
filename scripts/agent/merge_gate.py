@@ -34,6 +34,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from pathlib import PurePosixPath
 from typing import Any
 
 from review_verdict import NEEDS_ATTENTION, STATUS_CONTEXT
@@ -43,7 +44,8 @@ RENOVATE_CONTEXT = "renovate-low-risk"
 # person (a major update, or a 0.x minor, which may break). A grouped PR can carry both.
 LOW_RISK_LABEL = "update-low-risk"
 RISKY_LABEL = "update-risky"
-# The only files a Renovate PR may change to merge without a person.
+# The only files a Renovate PR may change to merge without a person, in any directory: a
+# project keeps them in subdirectories (backend/uv.lock, frontend/package-lock.json).
 RENOVATE_FILES = (
     "uv.lock",
     "pyproject.toml",
@@ -131,7 +133,11 @@ def renovate_risks(pr: dict[str, Any], files: list[str]) -> list[str]:
         reasons.append(f"Renovate did not label it {LOW_RISK_LABEL}")
     if RISKY_LABEL in labels:
         reasons.append(f"it is labelled {RISKY_LABEL} (a major or 0.x update)")
-    other = [f for f in files if not any(fnmatch.fnmatch(f, p) for p in RENOVATE_FILES)]
+    other = [
+        f
+        for f in files
+        if not any(fnmatch.fnmatch(PurePosixPath(f).name, p) for p in RENOVATE_FILES)
+    ]
     if other:
         reasons.append(f"it changes files beyond dependency manifests: {', '.join(other)}")
     return reasons
