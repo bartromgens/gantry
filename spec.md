@@ -482,6 +482,7 @@ Copy from gantry's `templates/`:
 - `AGENTS.md`, plus `ln -s AGENTS.md CLAUDE.md`.
 - `.github/pull_request_template.md`.
 - The caller workflows from `templates/caller-workflows/` into `.github/workflows/`, with `GANTRY_SHA` replaced by the gantry commit to use. Then set up the repository. `scripts/new_project/new_project.py setup <project>` does the repo, variables and secrets below and creates the Sentry project (see its header for the shared values it reads); the list is what it sets:
+  - Label: `agent` (labelling an issue with it starts the author agent; GitHub only offers labels that exist).
   - Variables: `DEPLOY_HOST` (the VPS address) and `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan -t ed25519 <host>`).
   - Optional secret `PROJECT_ENV`: `gh secret set PROJECT_ENV -R <owner>/<project>`, then paste `NAME=value` lines. Set it only when the app needs its own variables.
   - Secrets: `DEPLOY_SSH_KEY` (the private `gantry-deploy` key), `DJANGO_SECRET_KEY` (`openssl rand -hex 32`), `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`, `SMOKE_USER` (`smoke:<openssl rand -hex 16>`), and `POSTGRES_PASSWORD` (`openssl rand -hex 32`). Never change `POSTGRES_PASSWORD` afterwards without also changing it inside Postgres: the image only reads it when it creates the database.

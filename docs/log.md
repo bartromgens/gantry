@@ -131,3 +131,9 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Still with a person:** a bump that also changes a caller file (such as adding `PROJECT_ENV`), and any change to a non-gantry action, Dockerfile, Compose file, Caddyfile or Makefile.
 - **The risk Bart accepted:** a merged bump deploys, and gantry's workflows run with the project's secrets. Safety now rests on gantry's own review and `main` history, not on a second look in each project.
 - **Checked:** 22 new unit tests (accepted pins, rejected look-alikes and edits, off-main SHAs, mixed PRs); a real canary diff (PR #35, six files) classifies as a pure bump, and a nonexistent SHA is refused. Not yet run in a live merge.
+
+## 2026-11-20 — `new_project.py setup` creates the `agent` label
+
+- **Why:** the author agent starts when an allowed user labels an issue `agent`, but a new repo has no such label, and neither the script nor the spec created it. Found on spitsrit, where the label was created by hand.
+- **Change:** `setup` runs `gh label create agent --force` right after the repo exists, so it also fixes existing repos when re-run. Listed in spec.md's repository setup.
+- **Checked:** two new tests (new repo, existing repo); 189 tests, ruff and mypy pass. A dry run only logs the step.
