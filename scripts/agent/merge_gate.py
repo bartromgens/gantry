@@ -14,11 +14,15 @@ Runs when a commit status changes. For the open PR whose head is <sha> it checks
   - nobody's latest review requests changes (a person's "Request changes" blocks the
     merge until they approve, dismiss it or the PR is closed);
   - the policy check: no changes to protected paths (those park the PR as
-    needs-attention, so Bart decides).
+    needs-attention, so Bart decides). The one exception is a Renovate PR whose only
+    protected changes are gantry bumps (see gantry_bump_files).
 A Renovate PR (--renovate-login) takes a separate path instead of the AI review: it
 merges when Renovate labelled it low risk (patch, minor, digest or lockfile updates, no
 major), it changes only dependency manifests and lockfiles, and the `renovate-low-risk`
 status was set by the App (renovate_risk.py, which runs after CI).
+A gantry bump is a Renovate PR that only moves the commit SHA in the callers'
+`uses: <gantry>/.github/workflows/<name>.yml@<sha> # main` lines, to a commit that is on
+gantry's main. Any other change to a protected path still parks the PR for Bart.
 Then it squash-merges with --match-head-commit, so a push after the checks cannot
 slip in.
 """
@@ -26,8 +30,10 @@ slip in.
 import argparse
 import fnmatch
 import json
+import re
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from review_verdict import NEEDS_ATTENTION, STATUS_CONTEXT
@@ -60,9 +66,61 @@ PROTECTED = (
 )
 PASSING = {"success", "neutral", "skipped"}
 
+GANTRY_REPO = "bartromgens/gantry"
+CALLER_WORKFLOW = re.compile(r"\.github/workflows/[\w.-]+\.yml")
+# A reusable-workflow reference as the caller templates write it: pinned by full SHA,
+# with the branch it tracks in the trailing comment.
+GANTRY_USES = re.compile(
+    r"(?P<indent>\s*)uses: (?P<repo>[\w.-]+/[\w.-]+)/\.github/workflows/(?P<workflow>[\w.-]+\.yml)"
+    r"@(?P<sha>[0-9a-f]{40}) # main"
+)
+
 
 def protected_paths(files: list[str]) -> list[str]:
     return [f for f in files if any(fnmatch.fnmatch(f, pattern) for pattern in PROTECTED)]
+
+
+def bumped_shas(patch: str, gantry_repo: str) -> list[str]:
+    """The new commit SHAs when a diff only moves gantry pins; empty when it does anything else.
+
+    Every removed line must be a gantry `uses:` line that its added counterpart repeats
+    unchanged apart from the SHA. Context lines and hunk headers carry no change.
+    """
+    removed: list[re.Match[str]] = []
+    added: list[re.Match[str]] = []
+    for line in patch.splitlines():
+        if line.startswith(("+", "-")):
+            match = GANTRY_USES.fullmatch(line[1:])
+            if match is None or match["repo"] != gantry_repo:
+                return []
+            (added if line[0] == "+" else removed).append(match)
+    if not added or len(added) != len(removed):
+        return []
+    for old, new in zip(removed, added, strict=True):
+        if (old["indent"], old["workflow"]) != (new["indent"], new["workflow"]) or (
+            old["sha"] == new["sha"]
+        ):
+            return []
+    return [new["sha"] for new in added]
+
+
+def gantry_bump_files(
+    files: list[dict[str, Any]], gantry_repo: str, on_main: Callable[[str], bool]
+) -> list[str]:
+    """Caller workflows whose only change is a gantry bump to a commit on gantry's main.
+
+    Gantry's workflows run with the project's deploy secrets, so what makes a bump safe
+    enough to skip a person is that nothing else in the file moved and that the new SHA is
+    really part of gantry's main: GitHub resolves commits from forks by SHA too.
+    """
+    result = []
+    for file in files:
+        if file.get("status") != "modified" or not CALLER_WORKFLOW.fullmatch(file["filename"]):
+            continue
+        shas = bumped_shas(file.get("patch") or "", gantry_repo)
+        if shas and all(on_main(sha) for sha in shas):
+            result.append(file["filename"])
+    return result
 
 
 def renovate_risks(pr: dict[str, Any], files: list[str]) -> list[str]:
@@ -160,6 +218,15 @@ def gh_json(*args: str) -> Any:
     return json.loads(out or "null")
 
 
+def sha_on_main(gantry_repo: str, sha: str) -> bool:
+    """Whether the commit is part of the history of gantry's main."""
+    try:
+        status = gh_json("api", f"repos/{gantry_repo}/compare/main...{sha}")["status"]
+    except subprocess.CalledProcessError:
+        return False
+    return str(status) in ("behind", "identical")
+
+
 def gh_pages(path: str, key: str | None = None) -> list[Any]:
     """All items of a paginated API list; `key` names the list inside each page."""
     pages = gh_json("api", path, "--paginate", "--slurp")
@@ -179,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--required-checks", default="check-test,e2e")
     parser.add_argument("--notify", default="bartromgens")
     parser.add_argument("--renovate-login", default="renovate[bot]")
+    parser.add_argument("--gantry-repo", default=GANTRY_REPO)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     repo, sha = args.repo, args.sha
@@ -190,7 +258,15 @@ def main(argv: list[str] | None = None) -> int:
     pr = gh_json("api", f"repos/{repo}/pulls/{prs[0]['number']}")
     number = pr["number"]
 
-    files = [f["filename"] for f in gh_pages(f"repos/{repo}/pulls/{number}/files")]
+    changed = gh_pages(f"repos/{repo}/pulls/{number}/files")
+    files = [f["filename"] for f in changed]
+    if args.renovate_login and pr["user"]["login"] == args.renovate_login:
+        bumps = gantry_bump_files(
+            changed, args.gantry_repo, lambda sha: sha_on_main(args.gantry_repo, sha)
+        )
+        if bumps:
+            print(f"PR #{number} only bumps gantry in: {', '.join(bumps)}")
+        files = [f for f in files if f not in bumps]
     touched = protected_paths(files)
     if touched:
         print(f"PR #{number} changes protected paths: {', '.join(touched)}")

@@ -16,7 +16,14 @@ import subprocess
 import sys
 from typing import Any
 
-from merge_gate import RENOVATE_CONTEXT, protected_paths, renovate_risks
+from merge_gate import (
+    GANTRY_REPO,
+    RENOVATE_CONTEXT,
+    gantry_bump_files,
+    protected_paths,
+    renovate_risks,
+    sha_on_main,
+)
 
 
 def gh_json(*args: str) -> Any:
@@ -29,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", required=True)
     parser.add_argument("--sha", required=True)
+    parser.add_argument("--gantry-repo", default=GANTRY_REPO)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
@@ -37,7 +45,12 @@ def main(argv: list[str] | None = None) -> int:
         print("The PR head moved on since CI ran; nothing to do.")
         return 0
     pages = gh_json("api", f"repos/{args.repo}/pulls/{args.pr}/files", "--paginate", "--slurp")
-    files = [f["filename"] for page in pages for f in page]
+    changed = [f for page in pages for f in page]
+    bumps = gantry_bump_files(
+        changed, args.gantry_repo, lambda sha: sha_on_main(args.gantry_repo, sha)
+    )
+    # A gantry bump is the one protected change that does not need a person.
+    files = [f["filename"] for f in changed if f["filename"] not in bumps]
     risks = renovate_risks(pr, files)
     if protected_paths(files):
         risks.append("it changes protected paths")

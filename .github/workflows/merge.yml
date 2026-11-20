@@ -3,7 +3,8 @@ name: merge
 # Reusable: the merge gate. Plain code, no model (scripts/agent/merge_gate.py). The
 # caller triggers on `status` events; this runs only when the merge-gate App sets
 # `ai-review` (or, for a low-risk Renovate PR, `renovate-low-risk`) to success, then squash-merges the PR through the App if every other
-# condition holds too. PRs that touch protected paths are labelled needs-attention.
+# condition holds too. PRs that touch protected paths are labelled needs-attention, except a
+# Renovate PR that only bumps the gantry pin in caller workflows.
 #
 # Without branch protection (not available on the current GitHub plan) nothing stops
 # another identity from merging; deploy.yml refuses to deploy pushes to main by anyone
