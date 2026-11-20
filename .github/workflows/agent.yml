@@ -224,16 +224,24 @@ jobs:
 
           Follow AGENTS.md. Stay on the current branch, @BRANCH@.
           1. Implement the issue, with tests for the new behaviour.
-          2. Run `make fix`, then `make check` and `make test`, and fix every failure.
-          3. Commit in small steps with clear messages (git add, git commit).
-          4. Write the PR description to .agent/pr.md, following
+          2. Bring the branch up to date, because other PRs may have merged while you worked:
+             `git fetch origin @DEFAULT@`, then `git merge origin/@DEFAULT@`, resolving any
+             conflicts. If the fetch fails, say so in the PR description and carry on.
+          3. Check the migrations when the PR touches backend models or migrations:
+             `uv --directory backend run python manage.py makemigrations --check --dry-run`
+             must report no changes. "Conflicting migrations" means another PR already added a
+             migration with the same number as yours: delete your migration file and run
+             `makemigrations` again on the merged branch. Never use `makemigrations --merge`.
+          4. Run `make fix`, then `make check` and `make test`, and fix every failure.
+          5. Commit in small steps with clear messages (git add, git commit).
+          6. Write the PR description to .agent/pr.md, following
              .github/pull_request_template.md, and end it with the line `Closes #@NUMBER@`.
-          5. Push, with exactly: git push origin HEAD:@BRANCH@
+          7. Push, with exactly: git push origin HEAD:@BRANCH@
              Never push to any other branch.
-          6. Open the PR, with exactly:
+          8. Open the PR, with exactly:
              gh pr create --base @DEFAULT@ --head @BRANCH@ --title "<title>" --body-file .agent/pr.md
              where <title> is imperative and under 70 characters.
-          7. Finish with the structured output: `title` and `body`, the same as the PR's.
+          9. Finish with the structured output: `title` and `body`, the same as the PR's.
           EOF
             else
               cat <<'EOF'
@@ -244,11 +252,18 @@ jobs:
 
           Follow AGENTS.md. Stay on the current branch.
           1. For each blocking finding: fix it with a commit, or, if you disagree, say why.
-          2. Run `make fix`, then `make check` and `make test`, and fix every failure.
-          3. Commit (git add, git commit).
-          4. Push, with exactly: git push origin HEAD:@BRANCH@
+          2. Bring the branch up to date: `git fetch origin @DEFAULT@`, then
+             `git merge origin/@DEFAULT@`, resolving any conflicts.
+          3. Check the migrations when the PR touches backend models or migrations:
+             `uv --directory backend run python manage.py makemigrations --check --dry-run`
+             must report no changes. "Conflicting migrations" means another PR already added a
+             migration with the same number as yours: delete your migration file and run
+             `makemigrations` again on the merged branch. Never use `makemigrations --merge`.
+          4. Run `make fix`, then `make check` and `make test`, and fix every failure.
+          5. Commit (git add, git commit).
+          6. Push, with exactly: git push origin HEAD:@BRANCH@
              Never push to any other branch.
-          5. Finish with the structured output: `body` (a short summary for the PR comment)
+          7. Finish with the structured output: `body` (a short summary for the PR comment)
              and `responses`: for each finding, `finding`, `action` (fixed or declined) and
              `reason`.
           EOF
@@ -270,7 +285,7 @@ jobs:
             --model ${{ inputs.model }}
             --max-turns ${{ inputs.max_turns }}
             ${{ inputs.max_budget_usd && format('--max-budget-usd {0}', inputs.max_budget_usd) || '' }}
-            --allowedTools "Edit,Write,Read,Glob,Grep,Bash(make:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:${{ steps.branch.outputs.name }}),Bash(uv:*),Bash(npm:*),Bash(npx:*),Bash(cd:*),Bash(ls:*)${{ needs.gate.outputs.mode == 'implement' && ',Bash(gh pr create:*)' || '' }}"
+            --allowedTools "Edit,Write,Read,Glob,Grep,Bash(make:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git push origin HEAD:${{ steps.branch.outputs.name }}),Bash(uv:*),Bash(npm:*),Bash(npx:*),Bash(cd:*),Bash(ls:*)${{ needs.gate.outputs.mode == 'implement' && ',Bash(gh pr create:*)' || '' }}"
             --json-schema '{"type":"object","properties":{"title":{"type":"string"},"body":{"type":"string"},"responses":{"type":"array","items":{"type":"object","properties":{"finding":{"type":"string"},"action":{"type":"string","enum":["fixed","declined"]},"reason":{"type":"string"}},"required":["finding","action","reason"]}}},"required":["body"]}'
 
       - name: Check the result

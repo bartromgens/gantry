@@ -144,3 +144,12 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Cause:** `RENOVATE_FILES` was matched against the full path (`fnmatch("frontend/package-lock.json", "package-lock.json")` is false), so only manifests at the repository root counted. Gantry projects keep them in `backend/`, `frontend/` and `e2e/`, so no project's Renovate PR could ever qualify. The canary's open Renovate PRs show the same.
 - **Fix:** match the file name, in any directory. A directory called `package.json` does not make the files inside it dependency files; the test covers that.
 - **Checked:** new tests for nested manifests and the directory trick; all tests, ruff and mypy pass. Not yet seen merging a real PR.
+
+## 2026-11-20 — The author agent checks migrations before it finishes
+
+- **Symptom (spitsrit PR #19):** CI failed with "Conflicting migrations detected: 0002_commute_trip_filters, 0002_googleaccount". The Google-login PR (#12) merged while the agent was still working on #19, and both added a `0002` migration. Red CI means no AI review and no merge, and nothing retries, so the PR sat there.
+- **Change:** both agent prompts (implement and rework) now say: merge the default branch, run `makemigrations --check --dry-run`, and on a conflict delete your own migration and generate it again on the merged branch (never `--merge`). `git fetch` and `git merge` are allowed for the agent. The same rule is in `templates/AGENTS.md`, and the spec's `make check` runs the migration check, which also catches a missing migration.
+- **Checked on spitsrit:** the command exits 0 on a clean graph, without a database and without `settings_local.py`, and exits 1 on two `0002` leaves. Workflow lint and all tests pass.
+- **Not checked:** that `git fetch` works inside the agent run. The checkout keeps no git credentials; the action sets up its own token for the push, and fetching should use it, but only a real agent run will show. The prompt tells the agent to say so in the PR description if the fetch fails.
+- **Does not reach existing projects by itself:** the prompts do, with a gantry bump. `AGENTS.md` and the Makefile are copies in each project (the Makefile is a protected path), so they need the new line added by hand.
+- **Still open:** when CI fails on an agent PR nothing dispatches a rework. A rework on CI failure would close that gap.
