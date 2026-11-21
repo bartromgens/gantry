@@ -1,5 +1,6 @@
 # Thin caller: allowlisted operations live in gantry. Renovate bumps the gantry SHA.
 name: ops
+run-name: 'ops: ${{ inputs.action }}'
 
 on:
   workflow_dispatch:
