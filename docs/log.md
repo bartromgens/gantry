@@ -182,3 +182,12 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Diagnostics:** a step after the agent reads the action's saved execution file and lists the refused calls (tool name, plus the command or file path, cut to 120 characters; file contents are never printed). They go into a warning in the log and into the "run failed" comment on the issue, so the next refusal names itself and the allowlist can be fixed from facts.
 - **Checked:** the parser on a synthetic execution file (duplicates collapsed, file contents not printed, missing file harmless); actionlint and all 214 tests pass.
 - **Not checked:** the real shape of `claude-execution-output.json`; the parser searches it for any `permission_denials` list, which the action's summary line suggests exists. If it prints nothing on the next failure, look at the file's shape first.
+
+## 2026-11-21 — Caller workflows name their runs
+
+- **Why (Bart):** runs started by `status`, `workflow_run` and `workflow_dispatch` all showed only the workflow name, so the Actions tab did not say which PR or issue a run belonged to.
+- **Change:** `run-name:` in the agent, review, merge and ops caller templates (`agent: issue #N title`, `agent: rework PR #N`, `review: PR #N title` with the head branch as fallback, `review: repair sweep after push to main`, `merge: <context> <state> on <branch>`, `ops: <action>`). CI and deploy keep GitHub's own titles. Triggers, concurrency, permissions and secrets are untouched.
+- **Limits:** expressions have no substring function, so the repair sweep is named by branch (not the first line of the commit message) and the merge fallback is the full SHA.
+- **Rollout:** the run-name lives in the callers, so projects get it by adopting the template (a protected path, so a person merges it), not through Renovate's SHA bump.
+- **Checked:** actionlint on the templates (placeholder SHA filled in), self-ci checks and tests pass.
+- **Not checked:** how the names render in a live Actions tab.
