@@ -59,7 +59,7 @@ Running log of decisions and problems. Newest entries at the bottom.
 
 ## 2026-10-25 — Phase 4: break it
 
-- **Backups stay on the VPS for now (Bart's decision)**, in `/srv/backups/<project>/`, mode 700. They cover bad migrations and accidental deletes, but not the loss of the VPS, and a reinstall of the VPS (as in the rebuild test) wipes them. `BACKUP_HOOK` in `backup.sh` is the place for an off-box copy later. The EU-only storage condition I first proposed came from Samotics' policies and does not apply to these personal projects.
+- **Backups stay on the VPS for now (Bart's decision)**, in `/srv/backups/<project>/`, mode 700. They cover bad migrations and accidental deletes, but not the loss of the VPS, and a reinstall of the VPS (as in the rebuild test) wipes them. `BACKUP_HOOK` in `backup.sh` is the place for an off-box copy later.
 - **Backups are found by label, not by name:** every container with `gantry.backup=postgres` is dumped (custom format, checked with `pg_restore --list` before it is renamed into place), so a new project is covered without changing the script. Retention is 14 days, and the newest dump is never deleted.
 - **`restore.sh` restores into a scratch database `<db>_restore` by default**; replacing the live database needs `--overwrite-live`.
 - **Scripts tested locally** against a throwaway Postgres container: backup, restore into scratch and over live after deleting rows, retention, the refusal without `--overwrite-live`, and the missing-container cases.
