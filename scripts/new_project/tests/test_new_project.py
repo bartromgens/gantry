@@ -245,6 +245,7 @@ class FakeFirstPush:
         self.repo_exists = True
         self.missing: set[str] = set()
         self.has_commits = False
+        self.gantry_visibility: str | None = "PRIVATE"  # None when gh cannot read it
         self.access_level = "user"
         self.pushed: list[str] = []
 
@@ -285,7 +286,13 @@ class FakeFirstPush:
                 return done(1, stderr="gh: Git Repository is empty. (HTTP 409)")
             case ["gh", "variable", "get", "DEPLOY_HOST", "--repo", _]:
                 return done(stdout="203.0.113.1\n")
+            case ["gh", "repo", "view", "bartromgens/gantry", "--json", "visibility"]:
+                if self.gantry_visibility is None:
+                    return done(1)
+                return done(stdout=json.dumps({"visibility": self.gantry_visibility}))
             case ["gh", "api", "repos/bartromgens/gantry/actions/permissions/access"]:
+                if self.gantry_visibility == "PUBLIC":
+                    return done(1, stderr="gh: Access policy only applies to private (HTTP 422)")
                 return done(stdout=json.dumps({"access_level": self.access_level}))
             case _:
                 raise AssertionError(f"unexpected command {args}")
@@ -330,6 +337,26 @@ def test_push_dry_run_checks_but_does_not_push(first_push: tuple[FakeFirstPush, 
     new_project.push(project_dir, dry_run=True)
     assert fake.pushed == []
     assert fake.origin is None
+
+
+def test_push_needs_no_access_setting_when_gantry_is_public(
+    first_push: tuple[FakeFirstPush, Path],
+) -> None:
+    fake, project_dir = first_push
+    fake.gantry_visibility = "PUBLIC"
+    new_project.push(project_dir, dry_run=False)
+    assert len(fake.pushed) == 1
+
+
+def test_push_checks_the_access_setting_when_visibility_is_unknown(
+    first_push: tuple[FakeFirstPush, Path],
+) -> None:
+    fake, project_dir = first_push
+    fake.gantry_visibility = None
+    fake.access_level = "none"
+    with pytest.raises(SetupError, match="Actions > Access"):
+        new_project.push(project_dir, dry_run=False)
+    assert fake.pushed == []
 
 
 @pytest.mark.parametrize(

@@ -16,8 +16,8 @@ a live project breaks it.
 checks everything that deploy needs, reports every problem at once, and pushes nothing
 unless all pass: a clean `main`, the conformance check, the repo's secrets and
 variables, an empty repo, DNS for the domain in .gantry.yml pointing at DEPLOY_HOST,
-and gantry's Actions access setting. The repo name is the directory name. It needs no
-shared values from the environment.
+and, while gantry is private, its Actions access setting. The repo name is the directory
+name. It needs no shared values from the environment.
 
 Shared values come from the environment only. Keep them in one LastPass Secure Note
 (KEY=value lines, multi-line keys in single quotes) and load it without it touching
@@ -297,6 +297,23 @@ def remote_matches(url: str, repo: str) -> bool:
     return url in (f"git@github.com:{repo}", f"https://github.com/{repo}")
 
 
+def workflow_access_problems() -> list[str]:
+    """Whether other repos may call gantry's workflows."""
+    gantry = f"{OWNER}/gantry"
+    view = run(["gh", "repo", "view", gantry, "--json", "visibility"])
+    # Any repo can call a public repo's workflows, and GitHub answers 422 for the setting there.
+    if view.returncode == 0 and json.loads(view.stdout).get("visibility") == "PUBLIC":
+        return []
+    access = run(["gh", "api", f"repos/{gantry}/actions/permissions/access"])
+    level = json.loads(access.stdout).get("access_level") if access.returncode == 0 else None
+    if level == "user":
+        return []
+    return [
+        "gantry's Settings > Actions > Access must allow repositories owned by "
+        f"{OWNER} (it is {level or 'unknown'}), or the callers cannot use its workflows"
+    ]
+
+
 def push_problems(project_dir: Path, repo: str) -> list[str]:
     """Everything the first deploy needs that can be checked; empty when ready."""
     problems = []
@@ -347,14 +364,7 @@ def push_problems(project_dir: Path, repo: str) -> list[str]:
         elif not addresses & resolve(host):
             problems.append(f"{domain} resolves to {', '.join(sorted(addresses))}, not to {host}")
 
-    access = run(["gh", "api", f"repos/{OWNER}/gantry/actions/permissions/access"])
-    level = json.loads(access.stdout).get("access_level") if access.returncode == 0 else None
-    if level != "user":
-        problems.append(
-            "gantry's Settings > Actions > Access must allow repositories owned by "
-            f"{OWNER} (it is {level or 'unknown'}), or the callers cannot use its workflows"
-        )
-    return problems
+    return problems + workflow_access_problems()
 
 
 def push(project_dir: Path, dry_run: bool) -> None:
