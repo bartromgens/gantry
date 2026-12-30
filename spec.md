@@ -476,6 +476,28 @@ If migrations fail, the script stops and the old container keeps serving.
 
 The shared Caddy imports `/srv/caddy/sites/*.Caddyfile` (it never sees the projects' `.env` files), gets the certificate, redirects HTTP to HTTPS and sets `X-Forwarded-Proto`.
 
+### 6.5 Changing the domain
+
+The app is served on one domain, which can be any hostname that points at the VPS. To move a project:
+
+1. Create the DNS record for the new domain, pointing at `DEPLOY_HOST`. The deploy stops before changing anything when it is missing. Also point any domain that should redirect, such as `www`; the deploy does not check those.
+2. Register the new domain with third parties that know the old one, such as the redirect URIs of an OAuth client.
+3. In one PR, set `domain` in `.gantry.yml`, replace the old domain elsewhere in the repository (`git grep <old-domain>`, for example `og:url` in `index.html`), and update the `Caddyfile`, with the new domain first:
+
+   ```
+   <new-domain> {
+   	reverse_proxy <project-name>:8000
+   }
+
+   <old-domain> {
+   	redir https://<new-domain>{uri} permanent
+   }
+   ```
+
+4. A person merges it, because the `Caddyfile` is a protected path. The deploy then verifies the new domain.
+
+The database is untouched. Users have to log in again and lose anything the browser stored for the old domain. Telemetry only watches the new domain, not the redirects.
+
 ## 7. Gantry files
 
 Copy from gantry's `templates/`:

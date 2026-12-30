@@ -247,9 +247,19 @@ def check_prod_compose(project: Project) -> list[Failure]:
 
 def check_caddyfile(project: Project) -> list[Failure]:
     path = project.root / "Caddyfile"
-    if path.is_file() and "reverse_proxy" not in path.read_text():
-        return [Failure("P2", "Caddyfile has no reverse_proxy")]
-    return []
+    if not path.is_file():
+        return []
+    text = path.read_text()
+    failures = []
+    if "reverse_proxy" not in text:
+        failures.append(Failure("P2", "Caddyfile has no reverse_proxy"))
+    # Telemetry takes the file's first word as the domain. A missing domain is G1's failure.
+    domain = project.settings.get("domain")
+    if domain and text.split()[:2] != [domain, "{"]:
+        failures.append(
+            Failure("P2", f"Caddyfile must start with '{domain} {{', the domain in .gantry.yml")
+        )
+    return failures
 
 
 def check_smoke_tests(project: Project) -> list[Failure]:
