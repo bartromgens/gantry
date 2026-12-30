@@ -130,6 +130,29 @@ def test_caddyfile_needs_reverse_proxy(project: Path, gantry_root: Path) -> None
     assert items(project, gantry_root) == {"P2"}
 
 
+REDIRECT = "old.example.com {\n\tredir https://canary.example.com{uri} permanent\n}\n"
+SITE = "canary.example.com {\n\treverse_proxy canary:8000\n}\n"
+
+
+def test_caddyfile_may_redirect_other_domains(project: Path, gantry_root: Path) -> None:
+    (project / "Caddyfile").write_text(f"{SITE}\n{REDIRECT}")
+    assert items(project, gantry_root) == set()
+
+
+@pytest.mark.parametrize(
+    "caddyfile",
+    [
+        SITE.replace("canary.example.com", "other.example.com"),
+        SITE.replace("canary.example.com", "canary.example.com, www.example.com"),
+        f"{REDIRECT}\n{SITE}",
+        f"# The site\n{SITE}",
+    ],
+)
+def test_caddyfile_starts_with_the_domain(project: Path, gantry_root: Path, caddyfile: str) -> None:
+    (project / "Caddyfile").write_text(caddyfile)
+    assert items(project, gantry_root) == {"P2"}
+
+
 def test_smoke_tag_in_node_modules_does_not_count(project: Path, gantry_root: Path) -> None:
     (project / "e2e/tests/home.spec.ts").write_text("test('home', async () => {});\n")
     vendored = project / "e2e/node_modules/pkg/index.ts"

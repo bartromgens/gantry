@@ -90,6 +90,25 @@ jobs:
             echo "SENTRY_PROJECT=$(sed -n 's/^sentry_project: *//p' .gantry.yml)"
           } >>"$GITHUB_ENV"
 
+      - name: Check that the domain points at the VPS
+        env:
+          HOST: ${{ inputs.host }}
+        run: |
+          # Before anything is copied: with DNS missing, the new Caddyfile would take the
+          # old domain down (or redirect it) while the new one does not work yet.
+          addresses() { getent ahosts "$1" | awk '{ print $1 }' | sort -u; }
+          for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then sleep 5; fi
+            domain_ips="$(addresses "$DOMAIN")"
+            host_ips="$(addresses "$HOST")"
+            if [ -n "$(comm -12 <(echo "$domain_ips") <(echo "$host_ips") | sed '/^$/d')" ]; then
+              echo "$DOMAIN points at the VPS"
+              exit 0
+            fi
+          done
+          echo "::error::$DOMAIN resolves to '${domain_ips//$'\n'/ }', not to the VPS ($HOST). Fix its DNS record and re-run; nothing was deployed."
+          exit 1
+
       - name: Set up SSH
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

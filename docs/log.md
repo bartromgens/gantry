@@ -191,3 +191,12 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Rollout:** the run-name lives in the callers, so projects get it by adopting the template (a protected path, so a person merges it), not through Renovate's SHA bump.
 - **Checked:** actionlint on the templates (placeholder SHA filled in), self-ci checks and tests pass.
 - **Not checked:** how the names render in a live Actions tab.
+
+## 2026-12-30 — Projects can change domain
+
+- **Why (Bart):** some projects should move from `*.sandbox.romgens.com` to `*.romgens.com` or their own domain. The pipeline already took the domain from the project's files, but mistakes only showed up as a failed or half-working deploy.
+- **Conformance (P2):** the `Caddyfile` must start with the `domain` from `.gantry.yml`. Redirect blocks for other domains may follow. Telemetry reads the file's first word as the domain, so this also keeps monitoring right without changing the collector.
+- **Deploy:** a new step stops before anything is copied to the VPS when the domain does not resolve to `DEPLOY_HOST`, so the old domain keeps working.
+- **Spec:** section 6.5 describes the move.
+- **Limits:** redirect domains are neither checked by the deploy nor watched by telemetry.
+- **Not checked:** a live deploy with the new step, and a real move. Project CI does not run the conformance check, so P2 is only enforced where `check.py` is run.

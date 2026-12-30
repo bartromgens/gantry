@@ -73,7 +73,7 @@ E1 is **checked**: every *settings* name appears in `settings.py`.
 | ID | Requirement | |
 | --- | --- | --- |
 | P1 | `docker-compose.prod.yml` sets the Compose project `name` (the deploy uses it as the project name, as in `/srv/<name>`) and has two services. `web`: image `ghcr.io/<owner>/<project>:${GIT_SHA}`, `env_file: .env`, and the external network `gantry`, so the shared Caddy can reach it. `db`: the project's own Postgres (`postgres` or `postgis/postgis` image) with a named volume, the `gantry.backup: postgres` label, and only the project's default network, never `gantry`. Its password comes from `POSTGRES_PASSWORD` in `.env`. | checked |
-| P2 | The `Caddyfile` holds one site block for the project's domain that reverse-proxies to the project's container on port 8000. | checked (exists), reviewed (content) |
+| P2 | The `Caddyfile` starts with a site block for exactly the `domain` in `.gantry.yml` (no comment or second address before the `{`), which reverse-proxies to the project's container on port 8000. Any further blocks only redirect other domains, such as `www` or a previous one, to it. | checked (first block), reviewed (further blocks) |
 | P3 | Secrets reach the server only as `/srv/<project>/.env`, written by the deploy workflow, which also builds `DATABASE_URL` from `POSTGRES_PASSWORD`. No secrets in the repository. A project's own variables (API keys) travel in one optional secret, `PROJECT_ENV`, as `NAME=value` lines appended to that file; the deploy drops names this contract reserves. | reviewed |
 
 ## Tests
@@ -95,7 +95,7 @@ E1 is **checked**: every *settings* name appears in `settings.py`.
 
 | ID | Requirement | |
 | --- | --- | --- |
-| G1 | `.gantry.yml` contains `review_rounds` (integer ≥ 1), `diff_coverage` (integer 0–100), `frontend` (boolean), and `sentry_project`, `domain` and `smoke_user` (non-empty strings). `smoke_user` is the name of the secret holding the test credentials, never the credentials. | checked |
+| G1 | `.gantry.yml` contains `review_rounds` (integer ≥ 1), `diff_coverage` (integer 0–100), `frontend` (boolean), and `sentry_project`, `domain` and `smoke_user` (non-empty strings). `domain` is the one hostname the app is served on. `smoke_user` is the name of the secret holding the test credentials, never the credentials. | checked |
 | G2 | `.gantry-version` holds the four-digit number of the last applied change instruction, `0000` before any. It is never ahead of the newest change in gantry's `changes/`. | checked |
 
 Example `.gantry.yml`:
