@@ -200,3 +200,11 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Spec:** section 6.5 describes the move.
 - **Limits:** redirect domains are neither checked by the deploy nor watched by telemetry.
 - **Not checked:** a live deploy with the new step, and a real move. Project CI does not run the conformance check, so P2 is only enforced where `check.py` is run.
+
+## 2026-12-31 — The latest Claude Code, Sonnet and Opus (issue #39)
+
+- **Why (Bart):** runs stayed on Sonnet 5.5, Opus 5.5 and Claude Code 2.1.310, because the pinned `claude-code-action` decides the version. The 5.6 models need 2.1.354, and even the newest release of the action (v1.0.298) installs 2.1.345.
+- **Change:** `agent.yml` and `review.yml` install `@anthropic-ai/claude-code@latest` into `$RUNNER_TEMP` and pass it with `path_to_claude_code_executable`. The model defaults are the aliases `sonnet` and `opus`. A new step writes the version and the model to the job summary.
+- **Risk, accepted by Bart:** a bad release or a changed model reaches all projects at once, and nobody here has reviewed the code of `latest`. Changes still go through CI, the AI review and the merge gate. To go back, put a version in the install step and in the `model` defaults.
+- **Fallback:** after three failed installs the path stays empty and the action installs its own version, with a warning. The aliases then give the newest models that version knows.
+- **Tokens:** the install step runs without `GH_TOKEN` and without the variables to request an OIDC token.
