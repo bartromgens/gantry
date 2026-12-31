@@ -40,9 +40,9 @@ on:
         type: string
         default: claude[bot],bartromgens
       model:
-        description: Model for the reviewer; a different one from the author where possible
+        description: Model for the reviewer; a different one from the author where possible; an alias is the newest version, a full name such as claude-opus-5-5 pins it
         type: string
-        default: claude-opus-5-5
+        default: opus
       max_turns:
         description: Turn limit, a safety net
         type: string
@@ -187,6 +187,29 @@ jobs:
             echo "PROMPT_END"
           } >>"$GITHUB_OUTPUT"
 
+      # The newest Claude Code knows the newest models; the version that the action brings
+      # along is weeks behind. Not pinned, by choice (docs/log.md, 2026-12-31). It runs outside
+      # the checkout, so a project's .npmrc has no say in where the package comes from.
+      - name: Install the latest Claude Code
+        if: steps.context.outputs.reviewed == 'true'
+        id: claude-code
+        env:
+          GH_TOKEN: ""
+        run: |
+          prefix="$RUNNER_TEMP/claude-code"
+          cd "$RUNNER_TEMP"
+          for attempt in 1 2 3; do
+            if timeout 180 env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+                npm install --global --prefix "$prefix" --no-audit --no-fund @anthropic-ai/claude-code@latest &&
+              version="$("$prefix/bin/claude" --version)"; then
+              echo "Installed Claude Code $version"
+              echo "path=$prefix/bin/claude" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::warning::could not install the latest Claude Code; using the version that the action installs"
+
       - name: Run the reviewer
         if: steps.context.outputs.reviewed == 'true'
         id: claude
@@ -197,12 +220,31 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }} # read-only: the reviewer cannot write
           allowed_bots: claude[bot],${{ inputs.merge_gate_app }}[bot]
           prompt: ${{ steps.prompt.outputs.text }}
+          path_to_claude_code_executable: ${{ steps.claude-code.outputs.path }} # empty: the action installs its own
           claude_args: |
             --model ${{ inputs.model }}
             --max-turns ${{ inputs.max_turns }}
             ${{ inputs.max_budget_usd && format('--max-budget-usd {0}', inputs.max_budget_usd) || '' }}
             --allowedTools "Read,Glob,Grep,Bash(git -C pr diff:*),Bash(git -C pr log:*),Bash(git -C pr show:*)"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["blocking","minor","nit"]},"title":{"type":"string"},"detail":{"type":"string"},"file":{"type":"string"},"line":{"type":"integer"}},"required":["severity","title","detail"]}}},"required":["verdict","summary","findings"]}'
+
+      - name: Name the version and the model
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          python3 - "$EXECUTION_FILE" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY" || true
+          import json, sys
+
+          try:
+              messages = json.load(open(sys.argv[1]))
+          except (OSError, ValueError):
+              messages = []
+          for m in messages if isinstance(messages, list) else []:
+              if isinstance(m, dict) and m.get("type") == "system" and m.get("subtype") == "init":
+                  print(f"Claude Code {m.get('claude_code_version', '(unknown version)')}, model {m.get('model', '(unknown)')}")
+                  break
+          PY
 
   publish:
     needs: review

@@ -35,9 +35,9 @@ on:
         type: string
         default: gantry-merge-gate
       model:
-        description: Model for the author agent
+        description: Model for the author agent; an alias is the newest version, a full name such as claude-sonnet-5-5 pins it
         type: string
-        default: claude-sonnet-5-5
+        default: sonnet
       max_turns:
         description: Turn limit, a safety net
         type: string
@@ -314,6 +314,28 @@ jobs:
             echo "PROMPT_END"
           } | sed -e "s|@BRANCH@|$BRANCH|g" -e "s|@NUMBER@|$NUMBER|g" -e "s|@DEFAULT@|$default|g" -e "s|@OWNER@|${ALLOWED%%,*}|g" >>"$GITHUB_OUTPUT"
 
+      # The newest Claude Code knows the newest models; the version that the action brings
+      # along is weeks behind. Not pinned, by choice (docs/log.md, 2026-12-31). It runs outside
+      # the checkout, so a project's .npmrc has no say in where the package comes from.
+      - name: Install the latest Claude Code
+        id: claude-code
+        env:
+          GH_TOKEN: ""
+        run: |
+          prefix="$RUNNER_TEMP/claude-code"
+          cd "$RUNNER_TEMP"
+          for attempt in 1 2 3; do
+            if timeout 180 env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+                npm install --global --prefix "$prefix" --no-audit --no-fund @anthropic-ai/claude-code@latest &&
+              version="$("$prefix/bin/claude" --version)"; then
+              echo "Installed Claude Code $version"
+              echo "path=$prefix/bin/claude" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::warning::could not install the latest Claude Code; using the version that the action installs"
+
       # The action revokes its Claude App token when it finishes, so Claude pushes and
       # opens the PR itself, during the run. The steps after it only check the result.
       - name: Run the author agent
@@ -324,12 +346,31 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           allowed_bots: ${{ inputs.merge_gate_app }}[bot]
           prompt: ${{ steps.prompt.outputs.text }}
+          path_to_claude_code_executable: ${{ steps.claude-code.outputs.path }} # empty: the action installs its own
           claude_args: |
             --model ${{ inputs.model }}
             --max-turns ${{ inputs.max_turns }}
             ${{ inputs.max_budget_usd && format('--max-budget-usd {0}', inputs.max_budget_usd) || '' }}
             --allowedTools "Edit,Write,Read,Glob,Grep,Bash(make:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git fetch:*),Bash(git merge:*),Bash(git push origin HEAD:${{ steps.branch.outputs.name }}),Bash(uv:*),Bash(npm:*),Bash(npx:*),Bash(cd:*),Bash(ls:*)${{ needs.gate.outputs.mode == 'implement' && ',Bash(gh pr create:*),Bash(gh issue create:*)' || '' }}"
             --json-schema '{"type":"object","properties":{"title":{"type":"string"},"body":{"type":"string"},"responses":{"type":"array","items":{"type":"object","properties":{"finding":{"type":"string"},"action":{"type":"string","enum":["fixed","declined"]},"reason":{"type":"string"}},"required":["finding","action","reason"]}}},"required":["body"]}'
+
+      - name: Name the version and the model
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          python3 - "$EXECUTION_FILE" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY" || true
+          import json, sys
+
+          try:
+              messages = json.load(open(sys.argv[1]))
+          except (OSError, ValueError):
+              messages = []
+          for m in messages if isinstance(messages, list) else []:
+              if isinstance(m, dict) and m.get("type") == "system" and m.get("subtype") == "init":
+                  print(f"Claude Code {m.get('claude_code_version', '(unknown version)')}, model {m.get('model', '(unknown)')}")
+                  break
+          PY
 
       - name: List the tool calls that were denied
         if: always() && steps.claude.conclusion != 'skipped'
