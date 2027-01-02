@@ -208,3 +208,12 @@ Running log of decisions and problems. Newest entries at the bottom.
 - **Risk, accepted by Bart:** a bad release or a changed model reaches all projects at once, and nobody here has reviewed the code of `latest`. Changes still go through CI, the AI review and the merge gate. To go back, put a version in the install step and in the `model` defaults.
 - **Fallback:** after three failed installs the path stays empty and the action installs its own version, with a warning. The aliases then give the newest models that version knows.
 - **Tokens:** the install step runs without `GH_TOKEN` and without the variables to request an OIDC token.
+
+## 2027-01-02 — The deploy no longer waits for the build cache
+
+- **Why (Bart):** changes should be live sooner. In a Landje deploy, writing the build cache took 51 s of the 112 s build job, and the deploy waited for it.
+- **Change:** `build.yml` only reads the cache. A new `cache` job in `deploy.yml` builds the image again without pushing it, and writes the cache while the deploy runs. It has no secrets, and if it fails the deploy still succeeds.
+- **Why in `deploy.yml`:** callers start the deploy when all jobs of `build.yml` are done, so a job there would still hold it up. This way callers need no change, and projects get it through Renovate's SHA bump.
+- **Cost:** about two more runner minutes per deploy. Free in public repos, counted in private ones.
+- **Checked:** self-ci checks and tests pass.
+- **Not checked:** a live deploy, and that the build after it finds the cache.
