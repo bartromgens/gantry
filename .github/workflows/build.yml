@@ -68,8 +68,8 @@ jobs:
             PYTHON_VERSION=${{ steps.meta.outputs.python }}
             NODE_VERSION=${{ steps.meta.outputs.node }}
             GIT_SHA=${{ github.sha }}
+          # Read only: deploy.yml writes the cache, so that the deploy does not wait for it.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Export the frontend build with source maps
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
